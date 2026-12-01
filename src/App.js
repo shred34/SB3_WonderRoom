@@ -1,23 +1,37 @@
 import Scene3D from "./scene3d/Scene3D.js";
+import FirebaseConfig from "../config/firebaseConfig.js";
+import { envoyerBouton, ecouterBoutons } from "./signaux.js";
 
 /**
  * Classe principale de l'application
- * Premier test, SANS Firebase : la scène 3D en plein écran.
- * Un clic sur le bouton rose démarre l'animation de la chaussure, un second l'arrête.
+ * Scène 3D plein écran, boutons reliés à Firebase :
+ *   clic sur un bouton  -> envoie un signal sur Firebase (signaux.js)
+ *   signal reçu         -> déclenche l'animation correspondante
+ * Les animations ne partent donc qu'au retour de Firebase : le même signal
+ * peut venir de nos boutons ou de ceux d'un autre environnement.
  */
 export default class App {
   constructor() {
     console.log("Application initialisée");
 
+    // identifiant de cet écran (pour savoir qui a envoyé un signal)
+    FirebaseConfig.sourceUID = "ecran-" + Math.random().toString(36).slice(2, 8);
+
     const conteneur = document.getElementById("scene");
     this.scene3d = new Scene3D(conteneur);
 
+    // 1. ENVOI : un clic sur un bouton 3D envoie le signal sur Firebase
     this.scene3d.onBoutonClique = (nom) => {
-      console.log("Bouton cliqué :", nom);
-      if (nom === "rose") this.scene3d.basculerAnimation("chaussure");
-      // nez retiré pour l'instant : à rebrancher avec la nouvelle version
-      // if (nom === "jaune") this.scene3d.declencher("nez");
+      console.log("Bouton cliqué -> Firebase :", nom);
+      envoyerBouton(nom);
     };
+
+    // 2. RÉCEPTION : chaque signal reçu déclenche l'animation
+    this.arreterEcoute = ecouterBoutons((nom, signal) => {
+      const moi = signal.source === FirebaseConfig.UID;
+      console.log(`Signal reçu : ${nom} (de ${moi ? "cet écran" : signal.source})`);
+      this.appliquerBouton(nom, moi);
+    });
 
     this.scene3d.pret
       .then(() => console.log("Scène 3D prête"))
@@ -25,9 +39,21 @@ export default class App {
   }
 
   /**
-   * Nettoie la scène lors du rechargement à chaud (HMR)
+   * Ce que fait chaque bouton quand son signal arrive.
+   * @param {string} nom  rose, noir, orange, jaune, rouge, bleu
+   * @param {boolean} moi true si le signal vient de cet écran
+   */
+  appliquerBouton(nom, moi) {
+    if (nom === "rose") return this.scene3d.basculerAnimation("chaussure");
+    if (nom === "jaune") return this.scene3d.basculerAnimation("nez");
+    if (!moi) this.scene3d.appuyerBouton(nom);    // montre l'appui venu d'ailleurs
+  }
+
+  /**
+   * Nettoie la scène et l'écoute Firebase lors du rechargement à chaud (HMR)
    */
   dispose() {
+    this.arreterEcoute?.();
     this.scene3d?.dispose();
   }
 }
