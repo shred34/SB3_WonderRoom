@@ -9,7 +9,13 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #f5b8c9;
+  background: #ff87d1;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 135, 209, 1) 0%,
+    rgba(255, 196, 233, 1) 50%,
+    rgba(255, 232, 247, 1) 100%
+  );
 }
 
 /* La scène 3D remplit tout l'écran */
