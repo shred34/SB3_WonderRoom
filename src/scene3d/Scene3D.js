@@ -8,8 +8,9 @@ import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
 import { pouet } from "./sons.js";
 
-// "/nez.glb" retiré en attendant la nouvelle version du nez (validée dans Blender)
-const MODELES = ["/plateforme_web.glb", "/chaussure.glb", "/boutons.glb"];
+// nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
+// morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
+const MODELES = ["/plateforme_web.glb", "/chaussure.glb", "/boutons.glb", "/nez_scene.glb"];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
 // orthographique, ortho_scale 6, rendu 1200 x 800 -> cadre de 6 x 4 unités.
@@ -33,7 +34,7 @@ function cameraDepuisBlender(camera) {
 }
 
 // quel bouton correspond à quelle animation
-// chaussure : marche / arrêt (le bouton reste enfoncé) ; nez : un cycle par clic
+// marche / arrêt : le bouton reste enfoncé tant que l'animation est active
 const BOUTON_DE = { chaussure: "rose", nez: "jaune" };
 
 export default class Scene3D {
@@ -42,7 +43,7 @@ export default class Scene3D {
     this.container = container;
     this.onBoutonClique = null;       // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
     this.animations = {};             // nom -> contrôleur (activer / desactiver)
-    this.voulu = { chaussure: false };// état demandé, même avant la fin du chargement
+    this.voulu = { chaussure: false, nez: false }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
 
@@ -83,7 +84,10 @@ export default class Scene3D {
     const bouton = BOUTON_DE[nom];
     if (bouton) this.boutons?.setEnfonce(bouton, this.voulu[nom]);
     const anim = this.animations[nom];
-    if (anim) this.voulu[nom] ? anim.activer() : anim.desactiver();
+    if (!anim) return;
+    if (!this.voulu[nom]) return anim.desactiver();
+    const repart = anim.activer();
+    if (repart && nom === "nez") pouet(5 / 24, 0.75);   // le souflet part à la frame 5
   }
 
   basculerAnimation(nom) {
@@ -92,19 +96,6 @@ export default class Scene3D {
 
   estActive(nom) {
     return Boolean(this.voulu[nom]);
-  }
-
-  /**
-   * Joue une animation une fois (ex. "nez" : souflet + morve + son).
-   * Son bouton reste enfoncé pendant le cycle ; un clic pendant le cycle est ignoré.
-   */
-  declencher(nom) {
-    const anim = this.animations[nom];
-    const bouton = BOUTON_DE[nom];
-    if (!anim?.jouer) return console.warn(`Animation à déclencher inconnue : ${nom}`);
-    if (bouton) this.boutons?.setEnfonce(bouton, true);
-    const lance = anim.jouer(() => bouton && this.boutons?.setEnfonce(bouton, false));
-    if (lance && nom === "nez") pouet(6 / 24, 0.75);   // le souflet part à la frame 6
   }
 
   /** Joue l'enfoncement d'un bouton sans clic (ex. déclenché à distance). */
@@ -151,10 +142,61 @@ export default class Scene3D {
     }
     this.scene.add(...modeles.map((g) => g.scene));
     this.animations.chaussure = creerChaussure(chaussure);
-    if (nez) this.animations.nez = creerNez(nez);
+    this.preparerNez(nez, plateforme);
+    this.animations.nez = creerNez(nez);
     this.boutons = creerBoutons(boutons, this.camera, this.rendu.domElement,
       (nom) => this.onBoutonClique?.(nom));
     for (const [nom, actif] of Object.entries(this.voulu)) if (actif) this.setAnimation(nom, true);
+  }
+
+  /**
+   * Le nez prend la peau de la plateforme (même texture, ses UV sont projetées
+   * sur la plateforme dans Blender) x ses couleurs (rougeurs), et les poils de
+   * la plateforme qui passeraient à travers le nez sont retirés.
+   */
+  preparerNez(nez, plateforme) {
+    let peau = null, poils = null, maillageNez = null;
+    plateforme.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.name.includes("poils")) poils = o;
+      else peau = o;
+    });
+    nez.scene.traverse((o) => { if (o.isMesh && o.name === "nez") maillageNez = o; });
+    if (!peau || !maillageNez) return console.warn("Nez : peau ou nez introuvable");
+
+    const matiere = peau.material.clone();          // partage les mêmes textures
+    matiere.vertexColors = true;
+    maillageNez.material.dispose();
+    maillageNez.material = matiere;
+
+    if (!poils) return;
+    // empreinte du nez (ellipse dans le repère du nez), à partir de la partie soulevée
+    this.scene.updateMatrixWorld(true);
+    const pos = maillageNez.geometry.attributes.position;
+    const v = new THREE.Vector3();
+    let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (v.y < 0.06) continue;                     // la partie plate (peau à ~0,035)
+      xMin = Math.min(xMin, v.x); xMax = Math.max(xMax, v.x);
+      zMin = Math.min(zMin, v.z); zMax = Math.max(zMax, v.z);
+    }
+    const cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
+    const ax = (xMax - xMin) / 2, az = (zMax - zMin) / 2;
+    const versNez = maillageNez.matrixWorld.clone().invert().multiply(poils.matrixWorld);
+    const g = poils.geometry;
+    const pp = g.attributes.position;
+    const index = g.index ? g.index.array : [...Array(pp.count).keys()];
+    const garde = [];
+    const c = new THREE.Vector3();
+    for (let i = 0; i < index.length; i += 3) {
+      c.set(0, 0, 0);
+      for (let k = 0; k < 3; k++) c.add(v.fromBufferAttribute(pp, index[i + k]));
+      c.multiplyScalar(1 / 3).applyMatrix4(versNez);
+      const dedans = ((c.x - cx) / ax) ** 2 + ((c.z - cz) / az) ** 2 < 1;
+      if (!dedans) garde.push(index[i], index[i + 1], index[i + 2]);
+    }
+    g.setIndex(garde);
   }
 
   boucle() {
