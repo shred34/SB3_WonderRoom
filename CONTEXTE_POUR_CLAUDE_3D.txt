@@ -1,0 +1,150 @@
+CONTEXTE POUR L'AUTRE CONVERSATION CLAUDE (scène 3D)
+=====================================================
+
+Bonjour Claude. Ce document vient d'une autre conversation Claude qui a mis en
+place la partie Firebase du projet. Le but : que la scène 3D que tu as construite
+avec moi puisse être intégrée facilement dans ce projet. Lis-le, adapte ton code si
+besoin, puis prépare le résumé demandé à la fin (section 6).
+
+
+1. LE PROJET
+------------
+- Workshop ECAL MID2 2027. Dépôt :
+  ~/Desktop/PROG/ECAL_MID2_WORKSHOP_2027
+- Le SEUL dossier sur lequel je travaille :
+  ~/Desktop/PROG/ECAL_MID2_WORKSHOP_2027/6.BasicFirebaseConnection
+- Les autres dossiers (1 à 5, 7.RemoteControl, Demo, Home) sont des exemples du
+  prof. Ils peuvent servir d'inspiration, mais on ne les modifie pas.
+
+
+2. INSTALLATION (déjà faite et testée)
+--------------------------------------
+- Outil de dev : Vite 8.4 (Node 24, npm 11)
+- Dépendance installée : firebase 11.10
+- PAS ENCORE INSTALLÉ : three (Three.js). Si ta scène l'utilise, il faudra :
+      npm install three
+  Les exemples du prof utilisent three ^0.187.0. Garde cette version si possible.
+- Lancer le projet (dans le terminal de VS Code) :
+      cd ~/Desktop/PROG/ECAL_MID2_WORKSHOP_2027/6.BasicFirebaseConnection
+      npm run dev
+  -> http://localhost:5173
+- Attention : Vite 8 refuse de lancer 2 serveurs dans le même dossier. Si erreur
+  "vite:command-lock", un autre "npm run dev" tourne déjà quelque part (Ctrl+C).
+
+
+3. STRUCTURE DU DOSSIER
+-----------------------
+6.BasicFirebaseConnection/
+  index.html              page : <main id="app">, <div id="controls">,
+                          <textarea id="zoneMessages">
+  package.json            scripts : dev / build / preview ("type": "module")
+  config/
+    firebaseConfig.js     connexion Firebase (voir section 4), exporte UNE
+                          instance unique : export default new FirebaseConfig()
+  src/
+    main.js               point d'entrée : crée new App(), et appelle
+                          app.dispose() au rechargement à chaud (HMR) de Vite
+    App.js                logique de démo (bouton + affichage des messages)
+    style.css             styles (carte blanche centrée sur fond #b6cbd6)
+  public/                 fichiers statiques (favicon). Les modèles 3D (.glb,
+                          .fbx, textures) iront ici, chargés via "/nom.glb"
+
+Code : JavaScript pur (pas de TypeScript, pas de framework), modules ES, classes.
+Commentaires et noms en français.
+
+
+4. FIREBASE : CE QUI EXISTE DÉJÀ
+--------------------------------
+- Service utilisé : Realtime Database UNIQUEMENT (pas Firestore, pas Auth,
+  pas Storage).
+- Projet Firebase : workshop-firebase-27, base en Europe (europe-west1).
+  La config (avec databaseURL, obligatoire pour cette région) est DÉJÀ dans
+  config/firebaseConfig.js.
+  -> NE PAS réinitialiser Firebase ailleurs (pas de 2e initializeApp).
+  -> Toujours importer l'instance existante :
+       import FirebaseConfig from "../config/firebaseConfig.js";
+
+- Méthodes disponibles sur FirebaseConfig :
+    sendData(path, data)        écrit avec set() -> REMPLACE la valeur au chemin
+    listenToData(path, cb)      écoute en temps réel, cb(data) à chaque
+                                changement. Retourne une fonction pour arrêter
+                                l'écoute (à appeler dans dispose()).
+    sourceUID = "..."           (setter) définit l'identifiant de l'onglet
+    UID                         identifiant courant
+    reset()                     efface connections/<UID>
+    DEFAULT_PATH                "connections"
+
+- Structure actuelle des données :
+    messages/
+      <userXXXX>/ { message: "texte", timestamp: 1733... }
+  Chaque onglet génère un UID aléatoire au chargement
+  ("user" + Math.random()...). set() remplace -> une ligne par onglet, qui
+  contient son DERNIER message. Pour un historique, il faudrait push() (pas
+  encore ajouté à firebaseConfig.js).
+
+- Règles de la base : sans doute en "mode test" (lecture/écriture ouvertes
+  avec une date d'expiration). Aucune authentification.
+
+
+5. CONVENTIONS POUR QUE L'INTÉGRATION SOIT FACILE
+-------------------------------------------------
+Merci d'organiser ta scène 3D ainsi (ou de me dire ce qui diffère) :
+- Une classe principale exportée par défaut, ex. src/Scene3D.js :
+    export default class Scene3D {
+      constructor(container) { ... }   // reçoit l'élément HTML où dessiner
+      dispose() { ... }                // stoppe la boucle d'animation, retire
+                                       // le canvas, libère géométries,
+                                       // matériaux et textures, retire les
+                                       // écouteurs (resize, souris...)
+    }
+  dispose() est important : Vite recharge le code à chaud et sinon les scènes
+  se dupliquent.
+- Pas d'import Firebase dans la scène elle-même. À la place, expose des
+  méthodes claires que App.js appellera quand Firebase reçoit des données, par
+  ex. scene.setCouleur("#ff0000"), scene.jouerAnimation("saut"), etc.
+  Et si la scène doit ENVOYER des infos (clic sur un objet...), propose un
+  callback, ex. scene.onObjetClique = (nom) => {...}.
+- Imports Three.js via npm (import * as THREE from "three"; addons via
+  "three/addons/..."), pas de CDN.
+- Assets 3D dans public/ et chargés par chemin absolu ("/modele.glb").
+- Inspiration possible dans le dépôt : 7.RemoteControl combine déjà Three.js
+  + Firebase (fichiers RemoteControl.js, Button3D.js, FbxAnimation.js).
+
+
+5 bis. MISE À JOUR : LA SCÈNE EST INTÉGRÉE (repars de CES fichiers)
+-------------------------------------------------------------------
+La scène (src/scene3d/ + public/*.glb + three 0.187) est intégrée et marche.
+Fichiers de référence : ~/Desktop/PROG/ECAL_MID2_WORKSHOP_2027/
+6.BasicFirebaseConnection/src/scene3d/. Ne renvoie pas d'ancienne version.
+Changements faits de ce côté :
+- Scene3D.js : caméra FIXE et ORTHOGRAPHIQUE, reprise de l'objet "Camera" de
+  plateforme_peau_v2.blend (ortho_scale 6, rendu 1200x800 -> cadre 6 x 4).
+  Constante CAMERA (valeurs Blender) + fonction cameraDepuisBlender().
+  OrbitControls supprimé. redimensionner() garde tout le cadre 6 x 4 visible.
+  Si la caméra change dans Blender : donner ses nouvelles valeurs.
+- Scene3D.js : fond rose 0xf5b8c9 (aussi dans style.css).
+- boutons.js : un clic BASCULE le bouton (reste enfoncé, 2e clic = relâché).
+  Nouveau : setEnfonce(nom, bool), estEnfonce(nom).
+- Scene3D.js : BOUTON_DE = { chaussure: "rose" } ; setAnimation() enfonce ou
+  relâche le bouton lié. Pour une nouvelle animation, ajoute-la dans
+  this.voulu ET dans BOUTON_DE.
+- App.js : plein écran (#scene), clic rose -> basculerAnimation("chaussure").
+  Pas encore de Firebase.
+
+
+6. CE QUE JE DOIS RAMENER À L'AUTRE CLAUDE
+------------------------------------------
+Prépare un résumé que je copierai dans l'autre conversation, avec :
+  a) La liste des fichiers de la scène (nom + rôle) et leur contenu complet,
+     ou dis-moi où ils sont sur mon ordinateur.
+  b) Les dépendances npm (avec versions) et les assets (modèles, textures,
+     sons) à mettre dans public/.
+  c) Comment créer / afficher la scène (constructeur, élément HTML attendu,
+     taille plein écran ou dans un bloc ?).
+  d) La liste des méthodes publiques (ce qu'on peut piloter) et des
+     événements / callbacks (ce que la scène peut signaler).
+  e) Ce que tu imagines synchroniser via Firebase : qui envoie quoi, à quel
+     chemin, sous quelle forme (ex. scene/couleur = "#ff0000"), et si
+     chaque utilisateur a sa propre ligne ou si tout le monde partage la
+     même valeur.
+  f) Les points incertains ou pas terminés.
