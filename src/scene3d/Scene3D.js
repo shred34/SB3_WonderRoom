@@ -64,6 +64,10 @@ export default class Scene3D {
     this.rendu.setClearColor(0x000000, 0);
     this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.rendu.toneMapping = THREE.AgXToneMapping;
+    this.rendu.toneMappingExposure = 1.15;
+    this.rendu.outputColorSpace = THREE.SRGBColorSpace;
+    this.rendu.shadowMap.enabled = true;
+    this.rendu.shadowMap.type = THREE.PCFSoftShadowMap;
     this.rendu.domElement.style.display = "block";
     this.rendu.domElement.style.touchAction = "none";
     container.appendChild(this.rendu.domElement);
@@ -132,19 +136,70 @@ export default class Scene3D {
   }
 
   // ------------------------------------ interne -----------------------------------
-
   creerLumieres() {
-    // Les lumières de Blender ne sont pas exportées : elles sont définies ici.
     const pmrem = new THREE.PMREMGenerator(this.rendu);
     const piece = new RoomEnvironment();
-    this.environnement = pmrem.fromScene(piece, 0.04);
+    this.environnement = pmrem.fromScene(piece, 0.02);
     piece.dispose();
     pmrem.dispose();
     this.scene.environment = this.environnement.texture;
-    this.scene.environmentIntensity = 0.7; // lumière ambiante + reflets
-    const soleil = new THREE.DirectionalLight(0xffffff, 1.6);
-    soleil.position.set(3, 6, 3); // lumière principale
-    this.scene.add(soleil);
+    this.scene.environmentIntensity = 0.5;
+
+    // key : lumière principale, ombres douces
+    const key = new THREE.DirectionalLight(0xfff3e6, 2.8);
+    key.position.set(3, 6, 3);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.radius = 5;
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, {
+      left: -5,
+      right: 5,
+      top: 5,
+      bottom: -5,
+      near: 0.5,
+      far: 20,
+    });
+    this.scene.add(key);
+
+    // rim : contre-jour froid, fait briller les bords
+    const rim = new THREE.DirectionalLight(0x9ec5ff, 2.0);
+    rim.position.set(-4, 3, -5);
+    this.scene.add(rim);
+
+    // fill : adoucit les ombres, côté caméra
+    const fill = new THREE.DirectionalLight(0xffd9c0, 2);
+    fill.position.set(-5, 2, 4);
+    this.scene.add(fill);
+  }
+
+  /** Rend les matières glossy + active les ombres. */
+  polirMateriaux() {
+    this.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      const liste = [o.material].flat();
+      const neuves = liste.map((m) => {
+        if (!m || !m.isMeshStandardMaterial) return m;
+        const p = m.isMeshPhysicalMaterial
+          ? m
+          : new THREE.MeshPhysicalMaterial();
+        if (p !== m) {
+          THREE.MeshStandardMaterial.prototype.copy.call(p, m);
+          m.dispose();
+        }
+        p.roughness = Math.min(p.roughness, 0.35);
+        p.clearcoat = 1.0;
+        p.clearcoatRoughness = 0.08;
+        p.envMapIntensity = 1.2;
+        p.specularIntensity = 1.0;
+        p.needsUpdate = true;
+        return p;
+      });
+      o.material = Array.isArray(o.material) ? neuves : neuves[0];
+    });
   }
 
   async charger() {
@@ -172,6 +227,8 @@ export default class Scene3D {
       this.rendu.domElement,
       (nom) => this.onBoutonClique?.(nom),
     );
+
+    this.polirMateriaux();
     for (const [nom, actif] of Object.entries(this.voulu))
       if (actif) this.setAnimation(nom, true);
   }
