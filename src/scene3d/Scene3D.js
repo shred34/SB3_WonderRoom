@@ -6,15 +6,18 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
+import { creerBarbie } from "./barbie.js";
 import { pouet } from "./sons.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
+// barbie.glb : la Barbie et son animation (posée sur la plateforme par sol.js)
 const MODELES = [
   "/plateforme_web.glb",
   "/chaussure.glb",
   "/boutons.glb",
   "/nez_scene.glb",
+  "/barbie.glb",
 ];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
@@ -43,7 +46,8 @@ function cameraDepuisBlender(camera) {
 
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
-const BOUTON_DE = { chaussure: "rose", nez: "jaune" };
+// barbie : 1er clic = elle se retourne et plante son canon, 2e clic = retour à l'envers
+const BOUTON_DE = { chaussure: "rose", nez: "jaune", barbie: "orange" };
 
 export default class Scene3D {
   /** @param {HTMLElement} container élément (avec une taille CSS) où dessiner */
@@ -51,7 +55,7 @@ export default class Scene3D {
     this.container = container;
     this.onBoutonClique = null; // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
     this.animations = {}; // nom -> contrôleur (activer / desactiver)
-    this.voulu = { chaussure: false, nez: false }; // état demandé, même avant la fin du chargement
+    this.voulu = { chaussure: false, nez: false, barbie: false }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
 
@@ -148,7 +152,7 @@ export default class Scene3D {
     const modeles = await Promise.all(
       MODELES.map((url) => chargeur.loadAsync(url)),
     );
-    const [plateforme, chaussure, boutons, nez] = modeles;
+    const [plateforme, chaussure, boutons, nez, barbie] = modeles;
     if (this.detruit) {
       // détruite pendant le chargement
       modeles.forEach((g) => this.liberer(g.scene));
@@ -158,6 +162,10 @@ export default class Scene3D {
     this.animations.chaussure = creerChaussure(chaussure);
     this.preparerNez(nez, plateforme);
     this.animations.nez = creerNez(nez);
+    // la Barbie se pose sur la peau de la plateforme de la scène (pas sur les poils)
+    const peau = plateforme.scene.getObjectByName("WEB_plateforme");
+    this.animations.barbie = creerBarbie(barbie, [peau]);
+    this.scene.add(this.animations.barbie.objet);
     this.boutons = creerBoutons(
       boutons,
       this.camera,
