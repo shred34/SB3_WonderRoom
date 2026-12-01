@@ -47,7 +47,9 @@ export default class Scene3D {
     this.boutons = null;
     this.detruit = false;
 
-    this.rendu = new THREE.WebGLRenderer({ antialias: true });
+    // alpha : le fond de la page (dégradé de style.css) se voit derrière la scène
+    this.rendu = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.rendu.setClearColor(0x000000, 0);
     this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.rendu.toneMapping = THREE.AgXToneMapping;
     this.rendu.domElement.style.display = "block";
@@ -55,7 +57,7 @@ export default class Scene3D {
     container.appendChild(this.rendu.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xf5b8c9); // rose
+    this.scene.background = null;   // transparent : le fond vient de style.css
 
     // caméra fixe, orthographique, comme dans Blender
     this.camera = new THREE.OrthographicCamera(-3, 3, 2, -2, 0.1, 100);
