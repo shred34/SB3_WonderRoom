@@ -107,13 +107,7 @@ export default class Scene3D {
     if (bouton) this.boutons?.setEnfonce(bouton, this.voulu[nom]);
     const anim = this.animations[nom];
     if (!anim) return;
-<<<<<<< HEAD
-    if (!this.voulu[nom]) return anim.desactiver();
-    const repart = anim.activer();
-    if (repart && nom === "nez") pouet(5 / 24, 0.75); // le souflet part à la frame 5
-=======
     this.voulu[nom] ? anim.activer() : anim.desactiver();
->>>>>>> f1e5aa5dbde489df4a70899c6524061a4b13d663
   }
 
   basculerAnimation(nom) {
