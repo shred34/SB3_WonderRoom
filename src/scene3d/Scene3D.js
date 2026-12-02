@@ -2,6 +2,7 @@
 // Aucun import Firebase ici : App.js pilote la scène avec les méthodes publiques.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
@@ -9,12 +10,15 @@ import { creerNez } from "./nez.js";
 import { creerBarbie } from "./barbie.js";
 import { creerBouche } from "./bouche.js";
 import { creerOeil } from "./oeil.js";
+import { creerSparadrap } from "./sparadrap.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
 // barbie.glb : la Barbie et son animation (posée sur la plateforme par sol.js)
 // bouche_crachat.glb : bouche d'ado + appareil dentaire, clip "crachat" (incrustée par bouche.js)
 // oeil_scene.glb : l'œil (creer_oeil.py), déjà placé sur la plateforme ; le laser est en code (oeil.js)
+// sparadrap_mouche.glb : sparadrap rose + mouche, clips Ouverture / Vol_Boucle / Fermeture
+//   (posé sur la peau par sparadrap.js, réglages dans PLACEMENT)
 const MODELES = [
   "/plateforme_web.glb",
   "/chaussure.glb",
@@ -23,6 +27,7 @@ const MODELES = [
   "/barbie.glb",
   "/bouche_crachat.glb",
   "/oeil_scene.glb",
+  "/sparadrap.glb",
 ];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
@@ -58,6 +63,7 @@ const BOUTON_DE = {
   barbie: "orange",
   bouche: "rouge",
   oeil: "bleu",
+  sparadrap: "vert",
 };
 
 export default class Scene3D {
@@ -72,6 +78,7 @@ export default class Scene3D {
       barbie: false,
       bouche: false,
       oeil: false,
+      sparadrap: false,
     }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
@@ -218,11 +225,21 @@ export default class Scene3D {
   }
 
   async charger() {
-    const chargeur = new GLTFLoader();
+    // MeshoptDecoder : bouche_crachat.glb est compressé (meshopt)
+    const chargeur = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const modeles = await Promise.all(
       MODELES.map((url) => chargeur.loadAsync(url)),
     );
-    const [plateforme, chaussure, boutons, nez, barbie, bouche, oeil] = modeles;
+    const [
+      plateforme,
+      chaussure,
+      boutons,
+      nez,
+      barbie,
+      bouche,
+      oeil,
+      sparadrap,
+    ] = modeles;
     if (this.detruit) {
       // détruite pendant le chargement
       modeles.forEach((g) => this.liberer(g.scene));
@@ -239,6 +256,8 @@ export default class Scene3D {
     const peau = plateforme.scene.getObjectByName("WEB_plateforme");
     this.animations.barbie = creerBarbie(barbie, [peau]);
     this.scene.add(this.animations.barbie.objet);
+    // sparadrap + mouche : posé sur la peau (position / taille : PLACEMENT dans sparadrap.js)
+    this.animations.sparadrap = creerSparadrap(sparadrap, { peau });
     this.boutons = creerBoutons(
       boutons,
       this.camera,
@@ -247,6 +266,8 @@ export default class Scene3D {
     );
 
     this.polirMateriaux();
+    // le tissu du sparadrap reste mat (le clearcoat effaçait les cœurs)
+    this.animations.sparadrap.finaliserMateriaux();
     // l'œil après le polissage : le laser (faisceau, brûlures) ne doit pas
     // devenir glossy ni projeter d'ombres
     this.animations.oeil = creerOeil(oeil, { scene: this.scene, peau });

@@ -8,9 +8,9 @@ import { creerSol } from "./sol.js";
 // Placement sur la plateforme (valeurs Blender : x, y, rotation Z en degrés), et taille.
 // Réglé pour plateforme_peau_v2 : derrière à droite, à côté de la chaussure.
 const PLACEMENT = {
-  xBlender: 2.5,
-  yBlender: -2.5,
-  rotationZ: 90,
+  xBlender: 2,
+  yBlender: 0.4,
+  rotationZ: 150,
   echelle: 1.2,
 };
 

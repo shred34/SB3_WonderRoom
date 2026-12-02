@@ -1,5 +1,6 @@
 // Bouche d'ado avec appareil dentaire, incrustée dans la plateforme de peau.
-// bouche_crachat.glb : exporté de Blender (bouche_crachat.blend), un clip "crachat"
+// bouche_crachat.glb : exporté de Blender (bouche_crachat.blend) puis compressé
+// (gltf-transform meshopt -> il faut setMeshoptDecoder sur le GLTFLoader), un clip "crachat"
 // (moue -> crachat -> flaque -> retour au repos, 84 images à 24 i/s).
 //
 // Au chargement :
@@ -7,17 +8,18 @@
 //   - le bord du patch épouse le relief de la plateforme
 //   - un trou est découpé dans le dessus de la plateforme (sinon la bouche est cachée dedans)
 //   - les poils de la plateforme sous le patch sont retirés
-//   - la peau de la bouche reprend la matière de la plateforme (mêmes textures) x ses couleurs
+//   - la peau de la bouche reprend la matière de la plateforme (mêmes textures) x ses couleurs,
+//     avec les UV de la plateforme à cet endroit : la texture continue sans raccord
 //   - la flaque de crachat est recalée sur la surface de la plateforme
 import * as THREE from "three";
 
 // ------------------------------- réglages ------------------------------------
 // Coordonnées Blender (Z en haut), comme CAMERA dans Scene3D.js
 export const REGLAGES_BOUCHE = {
-  positionBlender: [1, -0.5], // x, y sur la plateforme ; la hauteur est trouvée toute seule
+  positionBlender: [1.5, -1.5], // x, y sur la plateforme ; la hauteur est trouvée toute seule
   echelle: 0.6, // à l'échelle 1 le patch fait 2,6 x 2,3 unités
-  rotationDeg: 35, // rotation autour de la verticale (0 : lèvre du haut côté fond de scène)
-  enfoncement: 0.001, // enfonce un peu le bord dans la peau pour cacher la jointure
+  rotationDeg: 55, // rotation autour de la verticale (0 : lèvre du haut côté fond de scène)
+  enfoncement: 0.01, // enfonce un peu le bord dans la peau pour cacher la jointure
   vitesse: 1, // vitesse de l'animation
 };
 
@@ -33,6 +35,25 @@ function rayonExterieur(th) {
     ry = 1.15;
   const r = 1 / Math.sqrt((Math.cos(th) / rx) ** 2 + (Math.sin(th) / ry) ** 2);
   return r * (1 + 0.035 * Math.sin(3 * th + 1) + 0.025 * Math.sin(5 * th + 2));
+}
+// le GLB est compressé (meshopt + quantification) : avant de modifier un
+// attribut, on le repasse en flottants
+function enFlottants(geometrie, nom) {
+  const a = geometrie.getAttribute(nom);
+  if (
+    !a ||
+    (a.array instanceof Float32Array && !a.isInterleavedBufferAttribute)
+  )
+    return a;
+  const n = a.itemSize;
+  const f = new Float32Array(a.count * n);
+  for (let i = 0; i < a.count; i++) {
+    const v = [a.getX(i), a.getY(i), a.getZ(i), a.getW(i)];
+    for (let k = 0; k < n; k++) f[i * n + k] = v[k];
+  }
+  const b = new THREE.BufferAttribute(f, n);
+  geometrie.setAttribute(nom, b);
+  return b;
 }
 const lisse = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -61,10 +82,13 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
   const rayon = new THREE.Raycaster();
   const bas = new THREE.Vector3(0, -1, 0);
   const origine = new THREE.Vector3();
+  let dernierUV = null; // UV de la plateforme au dernier point touché
   const hauteurPeau = (x, z) => {
+    dernierUV = null;
     if (!peau) return null;
     rayon.set(origine.set(x, 50, z), bas);
     const touche = rayon.intersectObject(peau, false)[0];
+    if (touche?.uv) dernierUV = touche.uv.clone();
     return touche ? touche.point.y : null;
   };
   const s = reglages.echelle;
@@ -85,6 +109,8 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
     ex = 1.45,
     ey = 1.3;
   const grille = new Float32Array((N + 1) * (N + 1));
+  const grilleUV = new Float32Array((N + 1) * (N + 1) * 2);
+  const grilleOK = new Uint8Array((N + 1) * (N + 1)); // 1 = UV de plateforme trouvé
   const p = new THREE.Vector3();
   for (let j = 0; j <= N; j++)
     for (let i = 0; i <= N; i++) {
@@ -92,7 +118,13 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
         my = -ey + (2 * ey * j) / N;
       racine.localToWorld(p.set(mx, 0, -my));
       const h = hauteurPeau(p.x, p.z);
-      grille[j * (N + 1) + i] = h === null ? 0 : (h - h0) / s;
+      const n = j * (N + 1) + i;
+      grille[n] = h === null ? 0 : (h - h0) / s;
+      if (dernierUV) {
+        grilleUV[2 * n] = dernierUV.x;
+        grilleUV[2 * n + 1] = dernierUV.y;
+        grilleOK[n] = 1;
+      }
     }
   const ecart = (mx, my) => {
     const fi = Math.min(N - 1e-4, Math.max(0, ((mx + ex) / (2 * ex)) * N));
@@ -107,7 +139,49 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
       (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * w
     );
   };
-  const epouser = (maillage) => {
+  // UV de la plateforme sous un point du module (bilinéaire ; au plus proche
+  // si la cellule chevauche une couture d'UV ou le bord de la plateforme)
+  const uvSous = (mx, my, sortie) => {
+    const fi = Math.min(N - 1e-4, Math.max(0, ((mx + ex) / (2 * ex)) * N));
+    const fj = Math.min(N - 1e-4, Math.max(0, ((my + ey) / (2 * ey)) * N));
+    const i = Math.floor(fi),
+      j = Math.floor(fj),
+      u = fi - i,
+      w = fj - j;
+    const coins = [
+      [i, j, (1 - u) * (1 - w)],
+      [i + 1, j, u * (1 - w)],
+      [i, j + 1, (1 - u) * w],
+      [i + 1, j + 1, u * w],
+    ].map(([a, b, poids]) => ({ n: b * (N + 1) + a, poids }));
+    const valides = coins.filter((c) => grilleOK[c.n]);
+    if (!valides.length) return false;
+    let uMin = Infinity,
+      uMax = -Infinity,
+      vMin = Infinity,
+      vMax = -Infinity;
+    for (const { n } of valides) {
+      uMin = Math.min(uMin, grilleUV[2 * n]);
+      uMax = Math.max(uMax, grilleUV[2 * n]);
+      vMin = Math.min(vMin, grilleUV[2 * n + 1]);
+      vMax = Math.max(vMax, grilleUV[2 * n + 1]);
+    }
+    if (valides.length < 4 || uMax - uMin > 0.03 || vMax - vMin > 0.03) {
+      const proche = valides.reduce((a, b) => (b.poids > a.poids ? b : a));
+      sortie.set(grilleUV[2 * proche.n], grilleUV[2 * proche.n + 1]);
+      return true;
+    }
+    let su = 0,
+      sv = 0;
+    for (const { n, poids } of coins) {
+      su += grilleUV[2 * n] * poids;
+      sv += grilleUV[2 * n + 1] * poids;
+    }
+    sortie.set(su, sv);
+    return true;
+  };
+
+  const epouser = (maillage, reprendreUV = false) => {
     if (!maillage) return;
     // les morph targets glTF sont relatifs : décaler la position de base suffit
     const versRacine = racine.matrixWorld
@@ -115,10 +189,14 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
       .invert()
       .multiply(maillage.matrixWorld);
     const retour = versRacine.clone().invert();
-    const pos = maillage.geometry.attributes.position;
+    const pos = enFlottants(maillage.geometry, "position");
+    enFlottants(maillage.geometry, "normal");
+    const uvs = reprendreUV ? enFlottants(maillage.geometry, "uv") : null;
+    const uv = new THREE.Vector2();
     for (let k = 0; k < pos.count; k++) {
       p.fromBufferAttribute(pos, k).applyMatrix4(versRacine);
       const { bx: mx, by: my } = versModule(p);
+      if (uvs && uvSous(mx, my, uv)) uvs.setXY(k, uv.x, uv.y);
       const rn = Math.hypot(mx, my) / rayonExterieur(Math.atan2(my, mx));
       const poids = lisse(0.35, 0.95, rn);
       if (poids <= 0) continue;
@@ -127,13 +205,14 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
       pos.setXYZ(k, p.x, p.y, p.z);
     }
     pos.needsUpdate = true;
+    if (uvs) uvs.needsUpdate = true;
     maillage.geometry.computeVertexNormals();
     maillage.geometry.computeBoundingSphere();
     maillage.geometry.computeBoundingBox();
   };
   racine.updateMatrixWorld(true);
-  epouser(peauBouche);
-  epouser(poilsBouche);
+  epouser(peauBouche, true);
+  epouser(poilsBouche); // (le modèle actuel n'a plus de poils : ignoré)
 
   // ---- 2. trou dans la plateforme + poils retirés ----------------------------
   const filtrer = (maillage, garder) => {
