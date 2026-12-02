@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
+import { creerCrasseChaussure } from "./crasse.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
 import { creerBarbie } from "./barbie.js";
@@ -247,9 +248,23 @@ export default class Scene3D {
     );
 
     this.polirMateriaux();
+    // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
+    const crasse = creerCrasseChaussure(chaussure, peau, this.camera);
+    if (crasse) this.scene.add(crasse);
     // l'œil après le polissage : le laser (faisceau, brûlures) ne doit pas
     // devenir glossy ni projeter d'ombres
-    this.animations.oeil = creerOeil(oeil, { scene: this.scene, peau });
+    const meshesBoutons = [];
+    boutons.scene.traverse((o) => {
+      if (o.isMesh && o.name.startsWith("bouton_")) meshesBoutons.push(o);
+    });
+    // le laser suit un tracé fixe qui évite boutons, nez, chaussure, bouche et Barbie
+    this.animations.oeil = creerOeil(oeil, {
+      scene: this.scene,
+      peau,
+      obstacles: [...meshesBoutons, nez.scene, chaussure.scene, bouche.scene, this.animations.barbie.objet],
+      camera: this.camera,
+    });
+    this.animations.oeil.prechauffer(this.rendu, this.camera);
     for (const [nom, actif] of Object.entries(this.voulu))
       if (actif) this.setAnimation(nom, true);
   }
