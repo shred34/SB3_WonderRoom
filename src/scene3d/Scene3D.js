@@ -6,10 +6,14 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
+import { creerOeil } from "./oeil.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
-const MODELES = ["/plateforme_web.glb", "/chaussure.glb", "/boutons.glb", "/nez_scene.glb"];
+// oeil_scene.glb : œil ("Procedural Eyes For Ray II" par ChamberSu1996, Sketchfab,
+// CC-BY 4.0) + paupières, cils, caca d'yeux — exporté par creer_oeil.py
+const MODELES = ["/plateforme_web.glb", "/chaussure.glb", "/boutons.glb", "/nez_scene.glb",
+  "/oeil_scene.glb"];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
 // orthographique, ortho_scale 6, rendu 1200 x 800 -> cadre de 6 x 4 unités.
@@ -34,7 +38,7 @@ function cameraDepuisBlender(camera) {
 
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
-const BOUTON_DE = { chaussure: "rose", nez: "jaune" };
+const BOUTON_DE = { chaussure: "rose", nez: "jaune", oeil: "bleu" };
 
 export default class Scene3D {
   /** @param {HTMLElement} container élément (avec une taille CSS) où dessiner */
@@ -42,7 +46,7 @@ export default class Scene3D {
     this.container = container;
     this.onBoutonClique = null;       // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
     this.animations = {};             // nom -> contrôleur (activer / desactiver)
-    this.voulu = { chaussure: false, nez: false }; // état demandé, même avant la fin du chargement
+    this.voulu = { chaussure: false, nez: false, oeil: false }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
 
@@ -134,55 +138,62 @@ export default class Scene3D {
   async charger() {
     const chargeur = new GLTFLoader();
     const modeles = await Promise.all(MODELES.map((url) => chargeur.loadAsync(url)));
-    const [plateforme, chaussure, boutons, nez] = modeles;
+    const [plateforme, chaussure, boutons, nez, oeil] = modeles;
     if (this.detruit) {                          // détruite pendant le chargement
       modeles.forEach((g) => this.liberer(g.scene));
       return;
     }
     this.scene.add(...modeles.map((g) => g.scene));
     this.animations.chaussure = creerChaussure(chaussure);
-    this.preparerNez(nez, plateforme);
+    const peau = this.habiller(nez, "nez", 0.06, plateforme);
     this.animations.nez = creerNez(nez);
+    this.habiller(oeil, "OEIL_peau", 0.03, plateforme);
+    this.animations.oeil = creerOeil(oeil, { scene: this.scene, peau });
     this.boutons = creerBoutons(boutons, this.camera, this.rendu.domElement,
       (nom) => this.onBoutonClique?.(nom));
     for (const [nom, actif] of Object.entries(this.voulu)) if (actif) this.setAnimation(nom, true);
   }
 
   /**
-   * Le nez prend la peau de la plateforme (même texture, ses UV sont projetées
-   * sur la plateforme dans Blender) x ses couleurs (rougeurs), et les poils de
-   * la plateforme qui passeraient à travers le nez sont retirés.
+   * Un élément "dans la peau" (nez, paupières) prend la peau de la plateforme
+   * (même texture : ses UV sont projetées sur la plateforme dans Blender) x ses
+   * couleurs (rougeurs), et les poils de la plateforme qui passeraient à travers
+   * sont retirés. Renvoie le maillage de la peau (pour le laser).
+   * @param {string} nom      nom du maillage, ou de son matériau (multi-matériaux)
+   * @param {number} seuil    hauteur (repère de l'objet) au-dessus de laquelle il dépasse
    */
-  preparerNez(nez, plateforme) {
-    let peau = null, poils = null, maillageNez = null;
+  habiller(gltf, nom, seuil, plateforme) {
+    let peau = null, poils = null, maillage = null;
     plateforme.scene.traverse((o) => {
       if (!o.isMesh) return;
       if (o.name.includes("poils")) poils = o;
       else peau = o;
     });
-    nez.scene.traverse((o) => { if (o.isMesh && o.name === "nez") maillageNez = o; });
-    if (!peau || !maillageNez) return console.warn("Nez : peau ou nez introuvable");
+    gltf.scene.traverse((o) => {
+      if (o.isMesh && (o.name === nom || o.material?.name === nom)) maillage = o;
+    });
+    if (!peau || !maillage) { console.warn(`${nom} : peau ou maillage introuvable`); return peau; }
 
     const matiere = peau.material.clone();          // partage les mêmes textures
     matiere.vertexColors = true;
-    maillageNez.material.dispose();
-    maillageNez.material = matiere;
+    maillage.material.dispose();
+    maillage.material = matiere;
 
-    if (!poils) return;
-    // empreinte du nez (ellipse dans le repère du nez), à partir de la partie soulevée
+    if (!poils) return peau;
+    // empreinte (ellipse dans le repère de l'objet), à partir de la partie soulevée
     this.scene.updateMatrixWorld(true);
-    const pos = maillageNez.geometry.attributes.position;
+    const pos = maillage.geometry.attributes.position;
     const v = new THREE.Vector3();
     let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      if (v.y < 0.06) continue;                     // la partie plate (peau à ~0,035)
+      if (v.y < seuil) continue;                    // la partie plate sous la peau
       xMin = Math.min(xMin, v.x); xMax = Math.max(xMax, v.x);
       zMin = Math.min(zMin, v.z); zMax = Math.max(zMax, v.z);
     }
     const cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
     const ax = (xMax - xMin) / 2, az = (zMax - zMin) / 2;
-    const versNez = maillageNez.matrixWorld.clone().invert().multiply(poils.matrixWorld);
+    const versObjet = maillage.matrixWorld.clone().invert().multiply(poils.matrixWorld);
     const g = poils.geometry;
     const pp = g.attributes.position;
     const index = g.index ? g.index.array : [...Array(pp.count).keys()];
@@ -191,11 +202,12 @@ export default class Scene3D {
     for (let i = 0; i < index.length; i += 3) {
       c.set(0, 0, 0);
       for (let k = 0; k < 3; k++) c.add(v.fromBufferAttribute(pp, index[i + k]));
-      c.multiplyScalar(1 / 3).applyMatrix4(versNez);
+      c.multiplyScalar(1 / 3).applyMatrix4(versObjet);
       const dedans = ((c.x - cx) / ax) ** 2 + ((c.z - cz) / az) ** 2 < 1;
       if (!dedans) garde.push(index[i], index[i + 1], index[i + 2]);
     }
     g.setIndex(garde);
+    return peau;
   }
 
   boucle() {

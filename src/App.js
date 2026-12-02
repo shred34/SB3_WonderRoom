@@ -46,6 +46,7 @@ export default class App {
   appliquerBouton(nom, moi) {
     if (nom === "rose") return this.scene3d.basculerAnimation("chaussure");
     if (nom === "jaune") return this.scene3d.basculerAnimation("nez");
+    if (nom === "bleu") return this.scene3d.basculerAnimation("oeil");
     if (!moi) this.scene3d.appuyerBouton(nom);    // montre l'appui venu d'ailleurs
   }
 
