@@ -1,0 +1,224 @@
+// Bouche d'ado avec appareil dentaire, incrustée dans la plateforme de peau.
+// bouche_crachat.glb : exporté de Blender (bouche_crachat.blend), un clip "crachat"
+// (moue -> crachat -> flaque -> retour au repos, 84 images à 24 i/s).
+//
+// Au chargement :
+//   - la bouche est posée sur la peau (hauteur trouvée par lancer de rayon)
+//   - le bord du patch épouse le relief de la plateforme
+//   - un trou est découpé dans le dessus de la plateforme (sinon la bouche est cachée dedans)
+//   - les poils de la plateforme sous le patch sont retirés
+//   - la peau de la bouche reprend la matière de la plateforme (mêmes textures) x ses couleurs
+//   - la flaque de crachat est recalée sur la surface de la plateforme
+import * as THREE from "three";
+
+// ------------------------------- réglages ------------------------------------
+// Coordonnées Blender (Z en haut), comme CAMERA dans Scene3D.js
+export const REGLAGES_BOUCHE = {
+  positionBlender: [1, -0.5], // x, y sur la plateforme ; la hauteur est trouvée toute seule
+  echelle: 0.6, // à l'échelle 1 le patch fait 2,6 x 2,3 unités
+  rotationDeg: 35, // rotation autour de la verticale (0 : lèvre du haut côté fond de scène)
+  enfoncement: 0.001, // enfonce un peu le bord dans la peau pour cacher la jointure
+  vitesse: 1, // vitesse de l'animation
+};
+
+// Zones dans le repère du module, à l'échelle 1 (unités Blender, X largeur, Y vers la lèvre du haut)
+const TROU = { rx: 0.9, ry: 0.68 }; // découpe dans le dessus de la plateforme
+const EMPREINTE = { rx: 1.36, ry: 1.2 }; // poils de la plateforme retirés
+const FRAME_FLAQUE = 70; // image où la flaque est posée au sol
+const FPS = 24;
+
+// contour extérieur du patch (même formule que dans Blender)
+function rayonExterieur(th) {
+  const rx = 1.3,
+    ry = 1.15;
+  const r = 1 / Math.sqrt((Math.cos(th) / rx) ** 2 + (Math.sin(th) / ry) ** 2);
+  return r * (1 + 0.035 * Math.sin(3 * th + 1) + 0.025 * Math.sin(5 * th + 2));
+}
+const lisse = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * @param {object} gltf        résultat du GLTFLoader pour bouche_crachat.glb (déjà ajouté à la scène)
+ * @param {object} plateforme  résultat du GLTFLoader pour plateforme_web.glb
+ * @returns contrôleur { objet, activer, desactiver, update }
+ */
+export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
+  const racine = gltf.scene;
+  let peau = null,
+    poils = null;
+  plateforme.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.name.includes("poils")) poils = o;
+    else peau = o;
+  });
+  const peauBouche = racine.getObjectByName("Bouche_peau");
+  const poilsBouche = racine.getObjectByName("Bouche_poils");
+
+  // ---- placement --------------------------------------------------------------
+  plateforme.scene.updateMatrixWorld(true);
+  const rayon = new THREE.Raycaster();
+  const bas = new THREE.Vector3(0, -1, 0);
+  const origine = new THREE.Vector3();
+  const hauteurPeau = (x, z) => {
+    if (!peau) return null;
+    rayon.set(origine.set(x, 50, z), bas);
+    const touche = rayon.intersectObject(peau, false)[0];
+    return touche ? touche.point.y : null;
+  };
+  const s = reglages.echelle;
+  const [bx, by] = reglages.positionBlender;
+  const X = bx,
+    Z = -by; // Blender -> Three.js
+  const h0 = hauteurPeau(X, Z) ?? 0;
+  racine.position.set(X, h0 - reglages.enfoncement, Z);
+  racine.rotation.set(0, THREE.MathUtils.degToRad(reglages.rotationDeg), 0);
+  racine.scale.setScalar(s);
+  racine.updateMatrixWorld(true);
+
+  // repère du module (Three.js, Y en haut) -> coordonnées "Blender" du module
+  const versModule = (v) => ({ bx: v.x, by: -v.z, bz: v.y });
+
+  // ---- 1. le bord épouse le relief (grille de hauteurs, AVANT de percer) ------
+  const N = 36,
+    ex = 1.45,
+    ey = 1.3;
+  const grille = new Float32Array((N + 1) * (N + 1));
+  const p = new THREE.Vector3();
+  for (let j = 0; j <= N; j++)
+    for (let i = 0; i <= N; i++) {
+      const mx = -ex + (2 * ex * i) / N,
+        my = -ey + (2 * ey * j) / N;
+      racine.localToWorld(p.set(mx, 0, -my));
+      const h = hauteurPeau(p.x, p.z);
+      grille[j * (N + 1) + i] = h === null ? 0 : (h - h0) / s;
+    }
+  const ecart = (mx, my) => {
+    const fi = Math.min(N - 1e-4, Math.max(0, ((mx + ex) / (2 * ex)) * N));
+    const fj = Math.min(N - 1e-4, Math.max(0, ((my + ey) / (2 * ey)) * N));
+    const i = Math.floor(fi),
+      j = Math.floor(fj),
+      u = fi - i,
+      w = fj - j;
+    const g = (a, b) => grille[b * (N + 1) + a];
+    return (
+      (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - w) +
+      (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * w
+    );
+  };
+  const epouser = (maillage) => {
+    if (!maillage) return;
+    // les morph targets glTF sont relatifs : décaler la position de base suffit
+    const versRacine = racine.matrixWorld
+      .clone()
+      .invert()
+      .multiply(maillage.matrixWorld);
+    const retour = versRacine.clone().invert();
+    const pos = maillage.geometry.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      p.fromBufferAttribute(pos, k).applyMatrix4(versRacine);
+      const { bx: mx, by: my } = versModule(p);
+      const rn = Math.hypot(mx, my) / rayonExterieur(Math.atan2(my, mx));
+      const poids = lisse(0.35, 0.95, rn);
+      if (poids <= 0) continue;
+      p.y += ecart(mx, my) * poids;
+      p.applyMatrix4(retour);
+      pos.setXYZ(k, p.x, p.y, p.z);
+    }
+    pos.needsUpdate = true;
+    maillage.geometry.computeVertexNormals();
+    maillage.geometry.computeBoundingSphere();
+    maillage.geometry.computeBoundingBox();
+  };
+  racine.updateMatrixWorld(true);
+  epouser(peauBouche);
+  epouser(poilsBouche);
+
+  // ---- 2. trou dans la plateforme + poils retirés ----------------------------
+  const filtrer = (maillage, garder) => {
+    if (!maillage) return;
+    const versRacine = racine.matrixWorld
+      .clone()
+      .invert()
+      .multiply(maillage.matrixWorld);
+    const g = maillage.geometry;
+    const pp = g.attributes.position;
+    const index = g.index ? g.index.array : [...Array(pp.count).keys()];
+    const garde = [];
+    const c = new THREE.Vector3(),
+      v = new THREE.Vector3();
+    for (let i = 0; i < index.length; i += 3) {
+      c.set(0, 0, 0);
+      for (let k = 0; k < 3; k++)
+        c.add(v.fromBufferAttribute(pp, index[i + k]));
+      c.multiplyScalar(1 / 3).applyMatrix4(versRacine);
+      if (garder(versModule(c)))
+        garde.push(index[i], index[i + 1], index[i + 2]);
+    }
+    g.setIndex(garde);
+  };
+  const dans = (e, m) => (m.bx / e.rx) ** 2 + (m.by / e.ry) ** 2 < 1;
+  // seulement le dessus de la plateforme (le fond reste fermé)
+  filtrer(peau, (m) => !(dans(TROU, m) && m.bz > -0.6));
+  filtrer(poils, (m) => !dans(EMPREINTE, m));
+
+  // ---- 3. matières : la peau de la plateforme x les couleurs de la bouche ------
+  if (peau && peauBouche) {
+    const matiere = peau.material.clone(); // partage les mêmes textures
+    matiere.vertexColors = true;
+    peauBouche.material.dispose();
+    peauBouche.material = matiere;
+  }
+  if (poils && poilsBouche) {
+    poilsBouche.material.dispose();
+    poilsBouche.material = poils.material;
+  }
+
+  // ---- 4. animation -----------------------------------------------------------
+  const melangeur = new THREE.AnimationMixer(racine);
+  const clip =
+    gltf.animations.find((a) => a.name === "crachat") ?? gltf.animations[0];
+  const action = melangeur.clipAction(clip);
+  action.clampWhenFinished = true;
+
+  // la flaque retombe à la hauteur du sol du module : on la recale sur la plateforme
+  const flaque = racine.getObjectByName("Crachat_flaque");
+  if (flaque && clip) {
+    action.play();
+    action.time = FRAME_FLAQUE / FPS;
+    melangeur.update(0);
+    racine.updateMatrixWorld(true);
+    const wp = flaque.getWorldPosition(new THREE.Vector3());
+    const h = hauteurPeau(wp.x, wp.z);
+    if (h !== null) {
+      const recalage = new THREE.Group();
+      recalage.name = "Crachat_flaque_recalage";
+      flaque.parent.add(recalage);
+      recalage.add(flaque);
+      recalage.position.y = (h - wp.y + 0.003) / s;
+    }
+    action.time = 0; // retour au repos (crachat invisible)
+    melangeur.update(0);
+    action.stop();
+  }
+
+  return {
+    objet: racine,
+    /** joue le crachat en boucle */
+    activer() {
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      if (!action.isRunning()) {
+        action.reset();
+        action.play();
+      }
+    },
+    /** termine le crachat en cours puis s'arrête bouche au repos */
+    desactiver() {
+      action.setLoop(THREE.LoopOnce, 1);
+    },
+    update(dt) {
+      melangeur.update(dt * reglages.vitesse);
+    },
+  };
+}
