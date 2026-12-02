@@ -6,21 +6,22 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
-import { creerOeil } from "./oeil.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
-// oeil_scene.glb : œil ("Procedural Eyes For Ray II" par ChamberSu1996, Sketchfab,
-// CC-BY 4.0) + paupières, cils, caca d'yeux — exporté par creer_oeil.py
-const MODELES = ["/plateforme_web.glb", "/chaussure.glb", "/boutons.glb", "/nez_scene.glb",
-  "/oeil_scene.glb"];
+const MODELES = [
+  "/plateforme_web.glb",
+  "/chaussure.glb",
+  "/boutons.glb",
+  "/nez_scene.glb",
+];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
 // orthographique, ortho_scale 6, rendu 1200 x 800 -> cadre de 6 x 4 unités.
 // Valeurs en coordonnées Blender (Z en haut), converties plus bas.
 const CAMERA = {
-  positionBlender: [3.84947, -8.0295, 5.88096],                // x, y, z
-  rotationBlender: [0.866467, 0.445792, 0.102814, 0.199836],   // w, x, y, z
+  positionBlender: [3.84947, -8.0295, 5.88096], // x, y, z
+  rotationBlender: [0.866467, 0.445792, 0.102814, 0.199836], // w, x, y, z
   largeur: 6,
   hauteur: 4,
 };
@@ -32,21 +33,24 @@ function cameraDepuisBlender(camera) {
   const [x, y, z] = CAMERA.positionBlender;
   camera.position.set(x, z, -y);
   const [w, qx, qy, qz] = CAMERA.rotationBlender;
-  const monde = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const monde = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(1, 0, 0),
+    -Math.PI / 2,
+  );
   camera.quaternion.copy(monde.multiply(new THREE.Quaternion(qx, qy, qz, w)));
 }
 
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
-const BOUTON_DE = { chaussure: "rose", nez: "jaune", oeil: "bleu" };
+const BOUTON_DE = { chaussure: "rose", nez: "jaune" };
 
 export default class Scene3D {
   /** @param {HTMLElement} container élément (avec une taille CSS) où dessiner */
   constructor(container) {
     this.container = container;
-    this.onBoutonClique = null;       // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
-    this.animations = {};             // nom -> contrôleur (activer / desactiver)
-    this.voulu = { chaussure: false, nez: false, oeil: false }; // état demandé, même avant la fin du chargement
+    this.onBoutonClique = null; // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
+    this.animations = {}; // nom -> contrôleur (activer / desactiver)
+    this.voulu = { chaussure: false, nez: false }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
 
@@ -55,12 +59,16 @@ export default class Scene3D {
     this.rendu.setClearColor(0x000000, 0);
     this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.rendu.toneMapping = THREE.AgXToneMapping;
+    this.rendu.toneMappingExposure = 1.15;
+    this.rendu.outputColorSpace = THREE.SRGBColorSpace;
+    this.rendu.shadowMap.enabled = true;
+    this.rendu.shadowMap.type = THREE.PCFSoftShadowMap;
     this.rendu.domElement.style.display = "block";
     this.rendu.domElement.style.touchAction = "none";
     container.appendChild(this.rendu.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = null;   // transparent : le fond vient de style.css
+    this.scene.background = null; // transparent : le fond vient de style.css
 
     // caméra fixe, orthographique, comme dans Blender
     this.camera = new THREE.OrthographicCamera(-3, 3, 2, -2, 0.1, 100);
@@ -83,7 +91,8 @@ export default class Scene3D {
 
   /** Démarre (actif = true) ou arrête (false) une animation. Ex : "chaussure". */
   setAnimation(nom, actif) {
-    if (!(nom in this.voulu)) return console.warn(`Animation inconnue : ${nom}`);
+    if (!(nom in this.voulu))
+      return console.warn(`Animation inconnue : ${nom}`);
     this.voulu[nom] = Boolean(actif);
     // le bouton qui pilote l'animation reste enfoncé tant qu'elle est active
     const bouton = BOUTON_DE[nom];
@@ -120,26 +129,80 @@ export default class Scene3D {
   }
 
   // ------------------------------------ interne -----------------------------------
-
   creerLumieres() {
-    // Les lumières de Blender ne sont pas exportées : elles sont définies ici.
     const pmrem = new THREE.PMREMGenerator(this.rendu);
     const piece = new RoomEnvironment();
-    this.environnement = pmrem.fromScene(piece, 0.04);
+    this.environnement = pmrem.fromScene(piece, 0.02);
     piece.dispose();
     pmrem.dispose();
     this.scene.environment = this.environnement.texture;
-    this.scene.environmentIntensity = 0.7;      // lumière ambiante + reflets
-    const soleil = new THREE.DirectionalLight(0xffffff, 1.6);
-    soleil.position.set(3, 6, 3);               // lumière principale
-    this.scene.add(soleil);
+    this.scene.environmentIntensity = 0.5;
+
+    // key : lumière principale, ombres douces
+    const key = new THREE.DirectionalLight(0xfff3e6, 2.8);
+    key.position.set(3, 6, 3);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.radius = 5;
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, {
+      left: -5,
+      right: 5,
+      top: 5,
+      bottom: -5,
+      near: 0.5,
+      far: 20,
+    });
+    this.scene.add(key);
+
+    // rim : contre-jour froid, fait briller les bords
+    const rim = new THREE.DirectionalLight(0x9ec5ff, 2.0);
+    rim.position.set(-4, 3, -5);
+    this.scene.add(rim);
+
+    // fill : adoucit les ombres, côté caméra
+    const fill = new THREE.DirectionalLight(0xffd9c0, 2);
+    fill.position.set(-5, 2, 4);
+    this.scene.add(fill);
+  }
+
+  /** Rend les matières glossy + active les ombres. */
+  polirMateriaux() {
+    this.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      const liste = [o.material].flat();
+      const neuves = liste.map((m) => {
+        if (!m || !m.isMeshStandardMaterial) return m;
+        const p = m.isMeshPhysicalMaterial
+          ? m
+          : new THREE.MeshPhysicalMaterial();
+        if (p !== m) {
+          THREE.MeshStandardMaterial.prototype.copy.call(p, m);
+          m.dispose();
+        }
+        p.roughness = Math.min(p.roughness, 0.35);
+        p.clearcoat = 1.0;
+        p.clearcoatRoughness = 0.08;
+        p.envMapIntensity = 1.2;
+        p.specularIntensity = 1.0;
+        p.needsUpdate = true;
+        return p;
+      });
+      o.material = Array.isArray(o.material) ? neuves : neuves[0];
+    });
   }
 
   async charger() {
     const chargeur = new GLTFLoader();
-    const modeles = await Promise.all(MODELES.map((url) => chargeur.loadAsync(url)));
-    const [plateforme, chaussure, boutons, nez, oeil] = modeles;
-    if (this.detruit) {                          // détruite pendant le chargement
+    const modeles = await Promise.all(
+      MODELES.map((url) => chargeur.loadAsync(url)),
+    );
+    const [plateforme, chaussure, boutons, nez] = modeles;
+    if (this.detruit) {
+      // détruite pendant le chargement
       modeles.forEach((g) => this.liberer(g.scene));
       return;
     }
@@ -147,34 +210,37 @@ export default class Scene3D {
     this.animations.chaussure = creerChaussure(chaussure);
     const peau = this.habiller(nez, "nez", 0.06, plateforme);
     this.animations.nez = creerNez(nez);
-    this.habiller(oeil, "OEIL_peau", 0.03, plateforme);
-    this.animations.oeil = creerOeil(oeil, { scene: this.scene, peau });
-    this.boutons = creerBoutons(boutons, this.camera, this.rendu.domElement,
-      (nom) => this.onBoutonClique?.(nom));
-    for (const [nom, actif] of Object.entries(this.voulu)) if (actif) this.setAnimation(nom, true);
+    this.boutons = creerBoutons(
+      boutons,
+      this.camera,
+      this.rendu.domElement,
+      (nom) => this.onBoutonClique?.(nom),
+    );
+    for (const [nom, actif] of Object.entries(this.voulu))
+      if (actif) this.setAnimation(nom, true);
   }
 
   /**
-   * Un élément "dans la peau" (nez, paupières) prend la peau de la plateforme
-   * (même texture : ses UV sont projetées sur la plateforme dans Blender) x ses
-   * couleurs (rougeurs), et les poils de la plateforme qui passeraient à travers
-   * sont retirés. Renvoie le maillage de la peau (pour le laser).
-   * @param {string} nom      nom du maillage, ou de son matériau (multi-matériaux)
-   * @param {number} seuil    hauteur (repère de l'objet) au-dessus de laquelle il dépasse
+   * Le nez prend la peau de la plateforme (même texture, ses UV sont projetées
+   * sur la plateforme dans Blender) x ses couleurs (rougeurs), et les poils de
+   * la plateforme qui passeraient à travers le nez sont retirés.
    */
-  habiller(gltf, nom, seuil, plateforme) {
-    let peau = null, poils = null, maillage = null;
+  preparerNez(nez, plateforme) {
+    let peau = null,
+      poils = null,
+      maillageNez = null;
     plateforme.scene.traverse((o) => {
       if (!o.isMesh) return;
       if (o.name.includes("poils")) poils = o;
       else peau = o;
     });
-    gltf.scene.traverse((o) => {
-      if (o.isMesh && (o.name === nom || o.material?.name === nom)) maillage = o;
+    nez.scene.traverse((o) => {
+      if (o.isMesh && o.name === "nez") maillageNez = o;
     });
-    if (!peau || !maillage) { console.warn(`${nom} : peau ou maillage introuvable`); return peau; }
+    if (!peau || !maillageNez)
+      return console.warn("Nez : peau ou nez introuvable");
 
-    const matiere = peau.material.clone();          // partage les mêmes textures
+    const matiere = peau.material.clone(); // partage les mêmes textures
     matiere.vertexColors = true;
     maillage.material.dispose();
     maillage.material = matiere;
@@ -184,16 +250,26 @@ export default class Scene3D {
     this.scene.updateMatrixWorld(true);
     const pos = maillage.geometry.attributes.position;
     const v = new THREE.Vector3();
-    let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+    let xMin = Infinity,
+      xMax = -Infinity,
+      zMin = Infinity,
+      zMax = -Infinity;
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      if (v.y < seuil) continue;                    // la partie plate sous la peau
-      xMin = Math.min(xMin, v.x); xMax = Math.max(xMax, v.x);
-      zMin = Math.min(zMin, v.z); zMax = Math.max(zMax, v.z);
+      if (v.y < 0.06) continue; // la partie plate (peau à ~0,035)
+      xMin = Math.min(xMin, v.x);
+      xMax = Math.max(xMax, v.x);
+      zMin = Math.min(zMin, v.z);
+      zMax = Math.max(zMax, v.z);
     }
-    const cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
-    const ax = (xMax - xMin) / 2, az = (zMax - zMin) / 2;
-    const versObjet = maillage.matrixWorld.clone().invert().multiply(poils.matrixWorld);
+    const cx = (xMin + xMax) / 2,
+      cz = (zMin + zMax) / 2;
+    const ax = (xMax - xMin) / 2,
+      az = (zMax - zMin) / 2;
+    const versNez = maillageNez.matrixWorld
+      .clone()
+      .invert()
+      .multiply(poils.matrixWorld);
     const g = poils.geometry;
     const pp = g.attributes.position;
     const index = g.index ? g.index.array : [...Array(pp.count).keys()];
@@ -201,8 +277,9 @@ export default class Scene3D {
     const c = new THREE.Vector3();
     for (let i = 0; i < index.length; i += 3) {
       c.set(0, 0, 0);
-      for (let k = 0; k < 3; k++) c.add(v.fromBufferAttribute(pp, index[i + k]));
-      c.multiplyScalar(1 / 3).applyMatrix4(versObjet);
+      for (let k = 0; k < 3; k++)
+        c.add(v.fromBufferAttribute(pp, index[i + k]));
+      c.multiplyScalar(1 / 3).applyMatrix4(versNez);
       const dedans = ((c.x - cx) / ax) ** 2 + ((c.z - cz) / az) ** 2 < 1;
       if (!dedans) garde.push(index[i], index[i + 1], index[i + 2]);
     }
@@ -219,13 +296,19 @@ export default class Scene3D {
   }
 
   redimensionner() {
-    const l = this.container.clientWidth, h = this.container.clientHeight;
+    const l = this.container.clientWidth,
+      h = this.container.clientHeight;
     if (!l || !h) return;
     const a = l / h;
     // tout le cadre de Blender (6 x 4) reste visible, quelle que soit la fenêtre
     const demiL = Math.max(CAMERA.largeur / 2, (CAMERA.hauteur / 2) * a);
     const demiH = demiL / a;
-    Object.assign(this.camera, { left: -demiL, right: demiL, top: demiH, bottom: -demiH });
+    Object.assign(this.camera, {
+      left: -demiL,
+      right: demiL,
+      top: demiH,
+      bottom: -demiH,
+    });
     this.camera.updateProjectionMatrix();
     this.rendu.setSize(l, h);
   }

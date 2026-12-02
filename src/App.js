@@ -15,7 +15,8 @@ export default class App {
     console.log("Application initialisée");
 
     // identifiant de cet écran (pour savoir qui a envoyé un signal)
-    FirebaseConfig.sourceUID = "ecran-" + Math.random().toString(36).slice(2, 8);
+    FirebaseConfig.sourceUID =
+      "ecran-" + Math.random().toString(36).slice(2, 8);
 
     const conteneur = document.getElementById("scene");
     this.scene3d = new Scene3D(conteneur);
@@ -29,25 +30,33 @@ export default class App {
     // 2. RÉCEPTION : chaque signal reçu déclenche l'animation
     this.arreterEcoute = ecouterBoutons((nom, signal) => {
       const moi = signal.source === FirebaseConfig.UID;
-      console.log(`Signal reçu : ${nom} (de ${moi ? "cet écran" : signal.source})`);
+      console.log(
+        `Signal reçu : ${nom} (de ${moi ? "cet écran" : signal.source})`,
+      );
       this.appliquerBouton(nom, moi);
     });
 
     this.scene3d.pret
       .then(() => console.log("Scène 3D prête"))
-      .catch((erreur) => console.error("Chargement de la scène impossible :", erreur));
+      .catch((erreur) =>
+        console.error("Chargement de la scène impossible :", erreur),
+      );
   }
 
   /**
    * Ce que fait chaque bouton quand son signal arrive.
    * @param {string} nom  rose, noir, orange, jaune, rouge, bleu
+   *   rose = chaussure, jaune = nez, orange = barbie, rouge = bouche (crachat)
    * @param {boolean} moi true si le signal vient de cet écran
    */
   appliquerBouton(nom, moi) {
     if (nom === "rose") return this.scene3d.basculerAnimation("chaussure");
     if (nom === "jaune") return this.scene3d.basculerAnimation("nez");
     if (nom === "bleu") return this.scene3d.basculerAnimation("oeil");
-    if (!moi) this.scene3d.appuyerBouton(nom);    // montre l'appui venu d'ailleurs
+    if (!moi) this.scene3d.appuyerBouton(nom); // montre l'appui venu d'ailleurs
+    if (nom === "noir") return this.scene3d.basculerAnimation("bouche");
+    if (nom === "orange") this.scene3d.basculerAnimation("barbie");
+    if (!moi) this.scene3d.appuyerBouton(nom); // montre l'appui venu d'ailleurs
   }
 
   /**
