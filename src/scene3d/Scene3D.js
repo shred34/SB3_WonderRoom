@@ -7,7 +7,6 @@ import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
 import { creerBarbie } from "./barbie.js";
-import { pouet } from "./sons.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
