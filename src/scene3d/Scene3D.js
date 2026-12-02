@@ -6,14 +6,23 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
+import { creerBarbie } from "./barbie.js";
+import { creerBouche } from "./bouche.js";
+import { creerOeil } from "./oeil.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
+// barbie.glb : la Barbie et son animation (posée sur la plateforme par sol.js)
+// bouche_crachat.glb : bouche d'ado + appareil dentaire, clip "crachat" (incrustée par bouche.js)
+// oeil_scene.glb : l'œil (creer_oeil.py), déjà placé sur la plateforme ; le laser est en code (oeil.js)
 const MODELES = [
   "/plateforme_web.glb",
   "/chaussure.glb",
   "/boutons.glb",
   "/nez_scene.glb",
+  "/barbie.glb",
+  "/bouche_crachat.glb",
+  "/oeil_scene.glb",
 ];
 
 // Caméra reprise telle quelle de plateforme_peau_v2.blend (objet "Camera") :
@@ -42,7 +51,14 @@ function cameraDepuisBlender(camera) {
 
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
-const BOUTON_DE = { chaussure: "rose", nez: "jaune" };
+// barbie : 1er clic = elle se retourne et plante son canon, 2e clic = retour à l'envers
+const BOUTON_DE = {
+  chaussure: "rose",
+  nez: "jaune",
+  barbie: "orange",
+  bouche: "rouge",
+  oeil: "bleu",
+};
 
 export default class Scene3D {
   /** @param {HTMLElement} container élément (avec une taille CSS) où dessiner */
@@ -50,7 +66,13 @@ export default class Scene3D {
     this.container = container;
     this.onBoutonClique = null; // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
     this.animations = {}; // nom -> contrôleur (activer / desactiver)
-    this.voulu = { chaussure: false, nez: false }; // état demandé, même avant la fin du chargement
+    this.voulu = {
+      chaussure: false,
+      nez: false,
+      barbie: false,
+      bouche: false,
+      oeil: false,
+    }; // état demandé, même avant la fin du chargement
     this.boutons = null;
     this.detruit = false;
 
@@ -200,7 +222,7 @@ export default class Scene3D {
     const modeles = await Promise.all(
       MODELES.map((url) => chargeur.loadAsync(url)),
     );
-    const [plateforme, chaussure, boutons, nez] = modeles;
+    const [plateforme, chaussure, boutons, nez, barbie, bouche, oeil] = modeles;
     if (this.detruit) {
       // détruite pendant le chargement
       modeles.forEach((g) => this.liberer(g.scene));
@@ -208,14 +230,26 @@ export default class Scene3D {
     }
     this.scene.add(...modeles.map((g) => g.scene));
     this.animations.chaussure = creerChaussure(chaussure);
-    const peau = this.habiller(nez, "nez", 0.06, plateforme);
+    this.preparerNez(nez, plateforme);
+    this.preparerOeil(oeil, plateforme);
     this.animations.nez = creerNez(nez);
+    // la bouche : posée sur la peau, trou découpé dans la plateforme (avant la Barbie)
+    this.animations.bouche = creerBouche(bouche, plateforme);
+    // la Barbie se pose sur la peau de la plateforme de la scène (pas sur les poils)
+    const peau = plateforme.scene.getObjectByName("WEB_plateforme");
+    this.animations.barbie = creerBarbie(barbie, [peau]);
+    this.scene.add(this.animations.barbie.objet);
     this.boutons = creerBoutons(
       boutons,
       this.camera,
       this.rendu.domElement,
       (nom) => this.onBoutonClique?.(nom),
     );
+
+    this.polirMateriaux();
+    // l'œil après le polissage : le laser (faisceau, brûlures) ne doit pas
+    // devenir glossy ni projeter d'ombres
+    this.animations.oeil = creerOeil(oeil, { scene: this.scene, peau });
     for (const [nom, actif] of Object.entries(this.voulu))
       if (actif) this.setAnimation(nom, true);
   }
@@ -242,13 +276,13 @@ export default class Scene3D {
 
     const matiere = peau.material.clone(); // partage les mêmes textures
     matiere.vertexColors = true;
-    maillage.material.dispose();
-    maillage.material = matiere;
+    maillageNez.material.dispose();
+    maillageNez.material = matiere;
 
-    if (!poils) return peau;
-    // empreinte (ellipse dans le repère de l'objet), à partir de la partie soulevée
+    if (!poils) return;
+    // empreinte du nez (ellipse dans le repère du nez), à partir de la partie soulevée
     this.scene.updateMatrixWorld(true);
-    const pos = maillage.geometry.attributes.position;
+    const pos = maillageNez.geometry.attributes.position;
     const v = new THREE.Vector3();
     let xMin = Infinity,
       xMax = -Infinity,
@@ -284,7 +318,28 @@ export default class Scene3D {
       if (!dedans) garde.push(index[i], index[i + 1], index[i + 2]);
     }
     g.setIndex(garde);
-    return peau;
+  }
+
+  /**
+   * Comme le nez : la peau des paupières (matière "OEIL_peau", sans texture dans
+   * le GLB) prend la matière de la plateforme (ses UV sont projetées sur l'atlas
+   * de la plateforme dans Blender) x ses couleurs de sommets.
+   */
+  preparerOeil(oeil, plateforme) {
+    const peau = plateforme.scene.getObjectByName("WEB_plateforme");
+    if (!peau) return console.warn("Œil : peau de la plateforme introuvable");
+    let matiere = null;
+    oeil.scene.traverse((o) => {
+      if (!o.isMesh || o.material?.name !== "OEIL_peau") return;
+      if (!matiere) {
+        matiere = peau.material.clone(); // partage les mêmes textures
+        matiere.name = "OEIL_peau";
+        matiere.vertexColors = true;
+      }
+      o.material.dispose();
+      o.material = matiere;
+    });
+    if (!matiere) console.warn("Œil : matière OEIL_peau introuvable");
   }
 
   boucle() {
