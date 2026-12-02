@@ -6,11 +6,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
-<<<<<<< HEAD
 import { creerBarbie } from "./barbie.js";
 import { pouet } from "./sons.js";
-=======
->>>>>>> f1e5aa5dbde489df4a70899c6524061a4b13d663
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
