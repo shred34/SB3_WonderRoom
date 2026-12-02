@@ -310,6 +310,12 @@ function choisirTrace(c, obstacles, camera, peau) {
     }
   }
   for (const o of obstacles) {
+    if (o.isBox3) {                    // obstacle donné par sa boîte (ex. le sparadrap)
+      if (o.isEmpty()) continue;
+      for (let x = o.min.x; x <= o.max.x; x += CASE / 2)
+        for (let z = o.min.z; z <= o.max.z; z += CASE / 2) bloquer(x, z);
+      continue;
+    }
     // seulement la partie qui dépasse de la peau (pas la base qui s'y fond)
     o.updateMatrixWorld(true);
     let yMin = Infinity, yMax = -Infinity;
@@ -348,8 +354,8 @@ function choisirTrace(c, obstacles, camera, peau) {
   // variations de cette forme et on garde la première qui ne touche aucun obstacle.
   const FORME = [[-1.35, 0.2], [-0.9, -0.7], [0, -0.85], [0.8, -0.45], [0.85, 0.35], [0.3, 0.8]];
   let meilleur = null, score = -Infinity;
-  for (let essai = 0; essai < 800 && score < 10; essai++) {
-    const ampleur = essai === 0 ? 0 : Math.min(0.35, 0.05 + essai / 1500);   // d'abord la forme exacte
+  for (let essai = 0; essai < 1500 && score < 10; essai++) {
+    const ampleur = essai === 0 ? 0 : Math.min(0.6, 0.05 + essai / 1500);    // d'abord la forme exacte
     const pts = FORME.map(([d, h]) => ecran(d + (hasard() - 0.5) * 2 * ampleur, h + (hasard() - 0.5) * 2 * ampleur));
     pts.push(ecran(0, R_FIN + 0.2), ecran(0, R_FIN));          // au-dessus de l'œil, puis entre par le haut
     const courbe = new THREE.CatmullRomCurve3(pts, false, "centripetal");

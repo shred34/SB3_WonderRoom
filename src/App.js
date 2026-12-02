@@ -45,8 +45,9 @@ export default class App {
 
   /**
    * Ce que fait chaque bouton quand son signal arrive.
-   * @param {string} nom  rose, noir, orange, jaune, rouge, bleu
-   *   rose = chaussure, jaune = nez, orange = barbie, rouge = bouche (crachat), bleu = œil (laser)
+   * @param {string} nom  rose, noir, orange, jaune, rouge, bleu, vert
+   *   rose = chaussure, jaune = nez, orange = barbie, rouge = bouche (crachat), bleu = œil (laser),
+   *   vert = sparadrap (la mouche s'envole / se fait écraser)
    * @param {boolean} moi true si le signal vient de cet écran
    */
   appliquerBouton(nom, moi) {
@@ -54,6 +55,7 @@ export default class App {
     if (nom === "jaune") return this.scene3d.basculerAnimation("nez");
     if (nom === "rouge") return this.scene3d.basculerAnimation("bouche");
     if (nom === "bleu") return this.scene3d.basculerAnimation("oeil");
+    if (nom === "noir") return this.scene3d.basculerAnimation("sparadrap");
     if (nom === "orange") this.scene3d.basculerAnimation("barbie");
     if (!moi) this.scene3d.appuyerBouton(nom); // montre l'appui venu d'ailleurs
   }
