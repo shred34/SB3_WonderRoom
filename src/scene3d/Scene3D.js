@@ -6,8 +6,11 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
+<<<<<<< HEAD
 import { creerBarbie } from "./barbie.js";
 import { pouet } from "./sons.js";
+=======
+>>>>>>> f1e5aa5dbde489df4a70899c6524061a4b13d663
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
@@ -104,9 +107,13 @@ export default class Scene3D {
     if (bouton) this.boutons?.setEnfonce(bouton, this.voulu[nom]);
     const anim = this.animations[nom];
     if (!anim) return;
+<<<<<<< HEAD
     if (!this.voulu[nom]) return anim.desactiver();
     const repart = anim.activer();
     if (repart && nom === "nez") pouet(5 / 24, 0.75); // le souflet part à la frame 5
+=======
+    this.voulu[nom] ? anim.activer() : anim.desactiver();
+>>>>>>> f1e5aa5dbde489df4a70899c6524061a4b13d663
   }
 
   basculerAnimation(nom) {
