@@ -49,8 +49,6 @@ export default class App {
    * @param {string} source UID parent du signal dans Firebase
    */
   appliquerBouton(signal, source) {
-    if (signal?.target !== this.uid) return;
-
     const animations = {
       pink: "chaussure",
       green: "nez",
@@ -59,12 +57,27 @@ export default class App {
       black: "sparadrap",
       orange: "barbie",
     };
+    if (!["down", "up"].includes(signal?.position)) return;
+
+    if (signal.target !== this.uid) {
+      if (animations[signal.target]) {
+        this.scene3d.setBoutonEnfonce(
+          signal.target,
+          signal.position === "down",
+        );
+      }
+      return;
+    }
+
     const animation = animations[source];
-    if (!animation || !["down", "up"].includes(signal.position)) return;
+    if (!animation) return;
 
     const actif = signal.position === "down";
+    if (source === this.uid) {
+      this.scene3d.setBoutonEnfonce(source, actif);
+    }
     if (this.scene3d.estActive(animation) !== actif) {
-      this.scene3d.basculerAnimation(animation);
+      this.scene3d.setAnimation(animation, actif, false);
     }
   }
 

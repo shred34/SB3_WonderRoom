@@ -12,6 +12,7 @@
 //     avec les UV de la plateforme à cet endroit : la texture continue sans raccord
 //   - la flaque de crachat est recalée sur la surface de la plateforme
 import * as THREE from "three";
+import { REGLAGES_GLAIRE } from "./crachatEcran.js";
 
 // ------------------------------- réglages ------------------------------------
 // Coordonnées Blender (Z en haut), comme CAMERA dans Scene3D.js
@@ -21,6 +22,15 @@ export const REGLAGES_BOUCHE = {
   rotationDeg: 55, // rotation autour de la verticale (0 : lèvre du haut côté fond de scène)
   enfoncement: 0.01, // enfonce un peu le bord dans la peau pour cacher la jointure
   vitesse: 1, // vitesse de l'animation
+  recracher: 10, // s : tant que le bouton est actif, la bouche recrache toutes les 10 s
+};
+
+// toux entre deux crachats (pas de glaire) : quintes de 2 ou 3 coups de toux
+const TOUX = {
+  coups: [2, 3], // coups par quinte
+  ecartCoups: [0.3, 0.42], // s entre deux coups d'une quinte
+  pause: [1.3, 2.6], // s entre deux quintes
+  force: [0.55, 0.95], // ouverture de la bouche (1 = comme au crachat)
 };
 
 // Zones dans le repère du module, à l'échelle 1 (unités Blender, X largeur, Y vers la lèvre du haut)
@@ -28,7 +38,15 @@ const TROU = { rx: 0.9, ry: 0.68 }; // découpe dans le dessus de la plateforme
 const EMPREINTE = { rx: 1.36, ry: 1.2 }; // poils de la plateforme retirés
 const FRAME_FLAQUE = 70; // image où la flaque est posée au sol
 const FRAME_RESIDU = 74; // l'animation s'arrête ici : la flaque (résidu) reste au sol
-const COULEUR_SALIVE = "#cfdc44"; // yellow-green saliva residue
+// salive / résidu : même couleur et même matière que le gros crachat qui part sur l'écran
+const COULEUR_SALIVE = REGLAGES_GLAIRE.couleurVol;
+// le petit crachat (résidu) : translucide, gouttes agrandies pour qu'on les voie
+const REGLAGES_RESIDU = {
+  opacite: 0.55, // le gros crachat est presque opaque, le petit assez translucide
+  tailleGouttes: 2.2, // les gouttes du modèle sont minuscules
+  ralenti: 0.25, // la flaque se résorbe lentement (vitesse de la fin du clip)
+};
+const FRAME_TOUX = 37; // image du crachat où la bouche est le plus ouverte (pose de la toux)
 const COULEUR_DENTS = "#e9e2d4"; // slightly off-white (not yellow)
 const FPS = 24;
 
@@ -287,7 +305,19 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
 
   // ---- 5. salive jaunâtre ------------------------------------------------------
   racine.traverse((o) => {
-    if (o.isMesh && o.material?.name === "Salive") o.material.color.set(COULEUR_SALIVE);
+    if (o.isMesh && o.material?.name === "Salive") {
+      const m = o.material;
+      m.color.set(COULEUR_SALIVE);
+      // même rendu que le crachat en vol (crachatEcran.js)
+      m.roughness = 0.12;
+      if ("clearcoat" in m) { m.clearcoat = 1; m.clearcoatRoughness = 0.05; }
+      m.metalness = 0;
+      m.transparent = true;
+      m.opacity = REGLAGES_RESIDU.opacite;
+      m.depthWrite = false;
+    }
+    // gouttes du crachat : agrandies (le maillage, pas le nœud animé)
+    if (o.isMesh && /^Crachat_goutte_\d+_1$/.test(o.name)) o.scale.multiplyScalar(REGLAGES_RESIDU.tailleGouttes);
     if (o.isMesh && o.material?.name === "Dents") o.material.color.set(COULEUR_DENTS);
   });
 
@@ -323,39 +353,131 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
     action.stop();
   }
 
-  let etat = "repos"; // repos | crache | residu | fin
+  // ---- 7. pose de la toux : la bouche ouverte du crachat (mâchoire + lèvres en O) ----
+  const machoire = racine.getObjectByName("Machoire");
+  const morphs = peauBouche?.morphTargetInfluences;
+  let poseToux = null;
+  if (clip && morphs && machoire) {
+    action.play();
+    action.time = FRAME_TOUX / FPS;
+    melangeur.update(0);
+    poseToux = { morphs: [...morphs], machoire: machoire.quaternion.clone() };
+    action.time = 0;
+    melangeur.update(0);
+    action.stop();
+  }
+  const entre = ([a, b]) => a + Math.random() * (b - a);
+  let coups = []; // coups de toux en cours : { age, force }
+  let attenteToux = 0, restants = 0;
+  function toux(dt) {
+    attenteToux -= dt;
+    if (attenteToux <= 0) {
+      if (restants <= 0) restants = Math.round(entre(TOUX.coups));
+      const force = entre(TOUX.force) * (restants === 1 ? 0.75 : 1);
+      coups.push({ age: 0, force });
+      restants--;
+      attenteToux = restants > 0 ? entre(TOUX.ecartCoups) : entre(TOUX.pause);
+    }
+  }
+  // pose sans toux : remise avant chaque image (l'animation en pause ne la réécrit pas)
+  let base = null;
+  function retirerToux() {
+    if (!base) return;
+    for (let i = 0; i < morphs.length; i++) morphs[i] = base.morphs[i];
+    machoire.quaternion.copy(base.machoire);
+    base = null;
+  }
+  /** ouvre la bouche selon les coups de toux (par-dessus la pose de l'animation) */
+  function appliquerToux(dt) {
+    let c = 0;
+    for (const k of coups) {
+      k.age += dt;
+      // s'ouvre d'un coup, se referme plus doucement
+      const e = k.age < 0.06 ? k.age / 0.06 : Math.exp(-(k.age - 0.06) / 0.1);
+      c = Math.max(c, e * k.force);
+    }
+    coups = coups.filter((k) => k.age < 0.8);
+    if (!poseToux || c <= 0.001) return;
+    base = { morphs: [...morphs], machoire: machoire.quaternion.clone() };
+    for (let i = 0; i < morphs.length; i++) morphs[i] += (poseToux.morphs[i] - morphs[i]) * c;
+    machoire.quaternion.slerp(poseToux.machoire, c);
+  }
+
+  // le petit crachat de Blender (glaviot + gouttes + flaque)
+  const groupeCrachat = racine.getObjectByName("Crachat");
+  let vitesseClip = 1; // ralenti pour l'effacement du résidu
+  let effacerDesQuePose = false; // la glaire de l'écran coule avant que la flaque soit posée
+
+  // repos | crache | residu (flaque posée) | efface (la flaque disparaît) | toux | fin
+  let etat = "repos";
   let tempsAvant = 0;
+  let depuisCrachat = 0; // s depuis le début du dernier crachat
+  const recracher = () => {
+    retirerToux();
+    coups = [];
+    if (groupeCrachat) groupeCrachat.visible = true;
+    vitesseClip = 1;
+    effacerDesQuePose = false;
+    action.setLoop(THREE.LoopOnce, 1);
+    action.reset();
+    action.paused = false;
+    action.play();
+    etat = "crache";
+    tempsAvant = 0;
+    depuisCrachat = 0;
+  };
+  const enCours = () => ["crache", "residu", "efface", "toux"].includes(etat);
   const controleur = {
     objet: racine,
     /** appelé quand le glaviot sort : (point de départ, en coordonnées monde) => {} */
     surCrachat: null,
-    /** crache une fois ; la flaque (résidu) reste au sol */
+    /** crache, puis tousse, et recrache toutes les 10 s */
     activer() {
-      if (etat === "crache" || etat === "residu") return;
-      action.setLoop(THREE.LoopOnce, 1);
-      action.reset();
+      if (enCours()) return;
+      recracher();
+    },
+    /** le résidu (flaque + gouttes) disparaît : en même temps que la glaire sur l'écran */
+    effacerResidu() {
+      if (etat === "crache") effacerDesQuePose = true;
+      if (etat !== "residu") return;
+      effacerDesQuePose = false;
+      etat = "efface";
+      vitesseClip = REGLAGES_RESIDU.ralenti;
       action.paused = false;
-      action.play();
-      etat = "crache";
-      tempsAvant = 0;
     },
     /** termine l'animation : la flaque disparaît, la bouche revient au repos */
     desactiver() {
-      if (etat === "crache" || etat === "residu") {
-        etat = "fin";
-        action.paused = false;
-      }
+      if (!enCours()) return;
+      etat = "fin";
+      vitesseClip = 1;
+      action.paused = false;
     },
     update(dt) {
-      melangeur.update(dt * reglages.vitesse);
+      retirerToux();
+      melangeur.update(dt * reglages.vitesse * vitesseClip);
       const t = action.time;
       if (etat !== "repos" && tempsAvant < tempsSortie && t >= tempsSortie)
         controleur.surCrachat?.(racine.localToWorld(sortieLocale.clone()));
       if (etat === "crache" && t >= FRAME_RESIDU / FPS) {
         action.paused = true;
         etat = "residu";
+        attenteToux = 0.6; // première quinte peu après le crachat
+        restants = 0;
+        if (effacerDesQuePose) controleur.effacerResidu();
+      }
+      // fin du clip : plus rien du petit crachat (certaines gouttes restaient posées)
+      if ((etat === "efface" || etat === "fin") && t >= clip.duration - 1e-3) {
+        if (groupeCrachat) groupeCrachat.visible = false;
+        vitesseClip = 1;
+        etat = etat === "efface" ? "toux" : "repos";
       }
       tempsAvant = t;
+      if (enCours()) depuisCrachat += dt;
+      if (etat === "residu" || etat === "efface" || etat === "toux") {
+        if (depuisCrachat >= reglages.recracher) recracher();
+        else toux(dt);
+      }
+      appliquerToux(dt);
     },
   };
   return controleur;

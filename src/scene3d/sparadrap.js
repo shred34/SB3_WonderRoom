@@ -192,6 +192,7 @@ export function creerSparadrap(
           m.clearcoatRoughness = 0.5;
           m.envMapIntensity = 0.5;
           m.color?.setRGB(1, 0.74, 0.87); // deeper pink under AgX
+          if (m.map) m.map = coeursEnNoir(m.map);
           m.needsUpdate = true;
         }
       });
@@ -251,4 +252,39 @@ export function creerSparadrap(
       }
     },
   };
+}
+
+/**
+ * Les cœurs du motif (verts dans la texture) passent en noir. Seuls les pixels verts
+ * changent (le rose et les petits points blancs restent) ; le contour plus foncé des
+ * cœurs reste un peu plus noir que l'intérieur.
+ */
+const texturesNoircies = new WeakMap();
+function coeursEnNoir(texture) {
+  if (texturesNoircies.has(texture)) return texturesNoircies.get(texture);
+  const img = texture.image;
+  if (!img?.width) return texture;
+  const c = document.createElement("canvas");
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0);
+  const donnees = g.getImageData(0, 0, c.width, c.height);
+  const d = donnees.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], v = d[i + 1], b = d[i + 2];
+    // part de vert : 0 sur le rose / le blanc, 1 dans les cœurs (bords anti-crénelés entre les deux)
+    const vert = Math.min(1, Math.max(0, (v - Math.max(r, b) - 8) / 50));
+    if (vert <= 0) continue;
+    const noir = 14 + 0.12 * v; // le contour vert foncé donne un noir plus profond
+    d[i] = r + (noir - r) * vert;
+    d[i + 1] = v + (noir - v) * vert;
+    d[i + 2] = b + (noir - b) * vert;
+  }
+  g.putImageData(donnees, 0, 0);
+  const t = texture.clone();
+  t.image = c;
+  t.needsUpdate = true;
+  texturesNoircies.set(texture, t);
+  return t;
 }
