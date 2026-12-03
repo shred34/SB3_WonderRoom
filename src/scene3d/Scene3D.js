@@ -153,13 +153,14 @@ export default class Scene3D {
   // ------------------------------ méthodes publiques ------------------------------
 
   /** Démarre (actif = true) ou arrête (false) une animation. Ex : "chaussure". */
-  setAnimation(nom, actif) {
+  setAnimation(nom, actif, synchroniserBouton = true) {
     if (!(nom in this.voulu))
       return console.warn(`Animation inconnue : ${nom}`);
     this.voulu[nom] = Boolean(actif);
-    // le bouton qui pilote l'animation reste enfoncé tant qu'elle est active
-    const bouton = BOUTON_DE[nom];
-    if (bouton) this.boutons?.setEnfonce(bouton, this.voulu[nom]);
+    if (synchroniserBouton) {
+      const bouton = BOUTON_DE[nom];
+      if (bouton) this.boutons?.setEnfonce(bouton, this.voulu[nom]);
+    }
     const anim = this.animations[nom];
     if (!anim) return;
     this.voulu[nom] ? anim.activer() : anim.desactiver();
@@ -176,6 +177,10 @@ export default class Scene3D {
   /** Joue l'enfoncement d'un bouton sans clic (ex. déclenché à distance). */
   appuyerBouton(nom) {
     this.boutons?.appuyer(nom);
+  }
+
+  setBoutonEnfonce(nom, enfonce) {
+    this.boutons?.setEnfonce(nom, enfonce);
   }
 
   dispose() {

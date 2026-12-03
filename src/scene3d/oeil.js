@@ -212,11 +212,11 @@ function textureLueur() {
   c.width = c.height = 128;
   const g = c.getContext("2d");
   const d = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  d.addColorStop(0.0, "rgba(255,90,70,0.8)");
-  d.addColorStop(0.2, "rgba(255,60,45,0.5)");
-  d.addColorStop(0.45, "rgba(255,40,30,0.22)");
-  d.addColorStop(0.7, "rgba(255,30,20,0.07)");
-  d.addColorStop(1.0, "rgba(255,30,20,0)");
+  d.addColorStop(0.0, "rgba(120,225,255,0.9)");
+  d.addColorStop(0.2, "rgba(60,200,255,0.55)");
+  d.addColorStop(0.45, "rgba(50,180,255,0.22)");
+  d.addColorStop(0.7, "rgba(70,160,255,0.07)");
+  d.addColorStop(1.0, "rgba(70,160,255,0)");
   g.fillStyle = d;
   g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c);
@@ -224,22 +224,28 @@ function textureLueur() {
   return t;
 }
 
-/** Gradient across the beam: broad white core, light-pink edges. */
+/** dégradé en travers du rayon : centre blanc -> jaune électrique -> halo bleu flou */
 function textureFaisceau() {
   const c = document.createElement("canvas");
   c.width = 128; c.height = 4;
   const g = c.getContext("2d");
   const d = g.createLinearGradient(0, 0, 128, 0);
-  d.addColorStop(0.0, "rgba(255,170,175,0)");
-  d.addColorStop(0.18, "rgba(255,165,170,0.16)");
-  d.addColorStop(0.3, "rgba(255,150,158,0.45)");
-  d.addColorStop(0.37, "rgba(255,215,218,0.9)");
-  d.addColorStop(0.41, "rgba(255,255,255,1)");
-  d.addColorStop(0.59, "rgba(255,255,255,1)");
-  d.addColorStop(0.63, "rgba(255,215,218,0.9)");
-  d.addColorStop(0.7, "rgba(255,150,158,0.45)");
-  d.addColorStop(0.82, "rgba(255,165,170,0.16)");
-  d.addColorStop(1.0, "rgba(255,170,175,0)");
+  // centre blanc, qui glisse progressivement vers un jaune électrique,
+  // puis se fond dans un halo bleu léger et flou (aucun bord net)
+  const stops = [
+    [0.0, 60, 190, 255, 0],
+    [0.08, 60, 190, 255, 0.07],
+    [0.17, 60, 190, 255, 0.2],
+    [0.25, 80, 200, 255, 0.4],
+    [0.31, 170, 230, 230, 0.6],
+    [0.36, 255, 245, 150, 0.85], // jaune électrique
+    [0.42, 255, 252, 210, 1],
+    [0.5, 255, 255, 255, 1], // centre blanc
+  ];
+  for (const [x, r, v, b, a] of stops) {
+    d.addColorStop(x, `rgba(${r},${v},${b},${a})`);
+    d.addColorStop(1 - x, `rgba(${r},${v},${b},${a})`);
+  }
   g.fillStyle = d;
   g.fillRect(0, 0, 128, 4);
   const t = new THREE.CanvasTexture(c);
@@ -370,30 +376,40 @@ function choisirTrace(c, obstacles, camera, peau) {
   return meilleur;
 }
 
+// Ordre d'affichage du laser (faisceau, point d'impact, halo, fumée) : APRÈS les
+// objets transparents de la scène (boutons, salive…). Sinon Three.js les trie par la
+// position de leur centre : celui du faisceau est à la source, loin hors champ, donc
+// il était dessiné en premier et les boutons le recouvraient même quand il passe
+// devant. Le test de profondeur reste actif : un objet réellement devant le cache.
+const ORDRE_LASER = 10;
+
 function creerLaser(scene, peau, centreOeil, obstacles, camera) {
   const groupe = new THREE.Group();
   scene.add(groupe);
 
   // faisceau : 3 plans croisés avec le dégradé (même couleur sur tout le rayon)
   const matFaisceau = new THREE.MeshBasicMaterial({
-    map: textureFaisceau(), transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    map: textureFaisceau(), transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  });
   const plan = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const faisceau = new THREE.Group();
   faisceau.name = "faisceau";
   for (let i = 0; i < 3; i++) {
     const m = new THREE.Mesh(plan, matFaisceau);
     m.rotation.y = (i * Math.PI) / 3;
+    m.renderOrder = ORDRE_LASER;
     faisceau.add(m);
   }
   // petit point chaud au contact
   const impact = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: textureRonde("rgba(255,245,240,1)", "rgba(255,70,80,0)"), depthWrite: false, transparent: true,
+    map: textureRonde("rgba(255,255,255,1)", "rgba(40,190,255,0)"), depthWrite: false, transparent: true,
     toneMapped: false }));
-  // "Light": a red halo on the skin around the impact. This is not
+  // « lumière » : un halo bleu sur la peau autour de l'impact. Ce n'est pas
   // une vraie lampe : pas d'ombre, pas de reflet sur la cornée, rien à recalculer
   const lueur = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({
     map: textureLueur(), transparent: true, depthWrite: false, opacity: 0.55,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6 }));
+  impact.renderOrder = lueur.renderOrder = ORDRE_LASER;
   groupe.add(faisceau, impact, lueur);
 
   // fumée : quelques petits nuages clairs qui montent et s'étalent
@@ -402,6 +418,7 @@ function creerLaser(scene, peau, centreOeil, obstacles, camera) {
     const f = new THREE.Sprite(new THREE.SpriteMaterial({
       map: texFumee, transparent: true, depthWrite: false, toneMapped: false }));
     f.visible = false;
+    f.renderOrder = ORDRE_LASER;
     f.userData = { vie: 0, duree: 1, derive: new THREE.Vector3(), force: 1 };
     groupe.add(f);
     return f;

@@ -2,6 +2,15 @@ import Scene3D from "./scene3d/Scene3D.js";
 import FirebaseConfig from "../config/firebaseConfig.js";
 import { envoyerBouton, ecouterBoutons } from "./signaux.js";
 
+const ANIMATIONS_PAR_UID = {
+  pink: "chaussure",
+  green: "nez",
+  red: "bouche",
+  blue: "oeil",
+  black: "sparadrap",
+  orange: "barbie",
+};
+
 /**
  * Classe principale de l'application
  * Scène 3D plein écran, boutons reliés à Firebase :
@@ -49,22 +58,21 @@ export default class App {
    * @param {string} source UID parent du signal dans Firebase
    */
   appliquerBouton(signal, source) {
-    if (signal?.target !== this.uid) return;
-
-    const animations = {
-      pink: "chaussure",
-      green: "nez",
-      red: "bouche",
-      blue: "oeil",
-      black: "sparadrap",
-      orange: "barbie",
-    };
-    const animation = animations[source];
-    if (!animation || !["down", "up"].includes(signal.position)) return;
-
+    if (signal?.position !== "down" && signal?.position !== "up") return;
     const actif = signal.position === "down";
+
+    if (signal.target !== this.uid) {
+      if (ANIMATIONS_PAR_UID[signal.target])
+        this.scene3d.setBoutonEnfonce(signal.target, actif);
+      return;
+    }
+
+    const animation = ANIMATIONS_PAR_UID[source];
+    if (!animation) return;
+
+    if (source === this.uid) this.scene3d.setBoutonEnfonce(source, actif);
     if (this.scene3d.estActive(animation) !== actif) {
-      this.scene3d.basculerAnimation(animation);
+      this.scene3d.setAnimation(animation, actif, false);
     }
   }
 

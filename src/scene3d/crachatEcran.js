@@ -1,6 +1,6 @@
 // Le crachat puissant : il part des lèvres de la bouche, vole vers la caméra et
-// s'écrase sur l'écran (« sur la vitre »). La glaire reste collée tant qu'on ne
-// Do not press the red button again; on the second press it slides down and out.
+// s'écrase sur l'écran (« sur la vitre »). La glaire reste collée un instant (tenue),
+// puis coule toute seule hors de l'écran : le bas d'abord, le haut suit.
 //   lancer(origine) : départ du vol (point des lèvres, en coordonnées monde)
 //   glisser()       : la glaire glisse et quitte l'écran
 //   update(dt)      : à chaque image
@@ -17,6 +17,7 @@ export const REGLAGES_GLAIRE = {
   couleurVol: "#d6e23c", // matière du crachat en vol (une fois éclairée, il apparaît comme « couleur »)
   dureeVol: 0.38, // s
   dureeImpact: 0.32, // s : l'étalement
+  tenue: 0.5, // s : la glaire reste collée un instant, puis coule toute seule
   dureeGlisse: 3.0, // s : la glissade jusqu'à sortir de l'écran
   retardHaut: 0.5, // s : le haut de l'écran commence à couler après le bas
   gravite: 2.2, // accélération de la coulée (écrans / s²)
@@ -395,7 +396,7 @@ export function creerCrachatEcran(scene, camera, rendu) {
   }
 
   function glisser() {
-    if (etat === "colle") { etat = "glisse"; t = 0; }
+    if (etat === "colle") { etat = "glisse"; t = 0; api.surGlisse?.(); }
     else if (etat === "vol" || etat === "impact") glisserApres = true;
   }
 
@@ -432,8 +433,12 @@ export function creerCrachatEcran(scene, camera, rendu) {
       if (k >= 1) {
         uniforms.uEtalement.value = 1;
         etat = "colle";
+        t = 0;
         if (glisserApres) glisser();
       }
+    } else if (etat === "colle") {
+      t += dt;
+      if (t >= R.tenue) glisser();
     } else if (etat === "glisse") {
       t += dt;
       uniforms.uGlisse.value = Math.max(0, t - 0.1); // temps de coulée (le calcul est dans le shader)
@@ -461,9 +466,12 @@ export function creerCrachatEcran(scene, camera, rendu) {
     r.autoClear = autoClear;
   }
 
-  return {
+  const api = {
+    /** appelé quand la glaire commence à couler (le résidu de la bouche disparaît avec) */
+    surGlisse: null,
     lancer, glisser, update, dessiner,
     objetVol: corps, // (pour mesurer sa couleur)
     get etat() { return etat; },
   };
+  return api;
 }

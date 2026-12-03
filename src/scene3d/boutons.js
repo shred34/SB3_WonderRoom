@@ -15,6 +15,29 @@ export function nomBoutonDepuisModele(nom) {
   return NOMS_BOUTONS_MODELE[nom] ?? nom;
 }
 
+// Le modèle a un bouton jaune, mais c'est un bouton vert : on ne repeint que la part
+// « jaune » de chaque sommet. Le centre devient vert ; l'anneau rougeâtre et le bord
+// couleur peau du bouton gardent leur dégradé d'origine (comme un vrai bouton).
+const COULEURS_REPEINTES = { green: "#6e8a3f" }; // vert sale, un peu olive
+
+function repeindre(mesh, hex) {
+  const c = mesh.geometry.attributes.color;
+  if (!c) return;
+  const vert = new THREE.Color(hex); // (linéaire)
+  // couleurs du modèle (linéaires) : bord peau et centre jaune
+  const peau = [0.67, 0.34, 0.33], centre = [0.88, 0.46, 0.04];
+  const dir = centre.map((v, k) => v - peau[k]);
+  const dir2 = dir.reduce((a, v) => a + v * v, 0);
+  const ecart = [vert.r - centre[0], vert.g - centre[1], vert.b - centre[2]];
+  for (let i = 0; i < c.count; i++) {
+    const v = [c.getX(i), c.getY(i), c.getZ(i)];
+    // part de jaune de ce sommet : 1 au centre, 0 sur la peau et la rougeur
+    const w = Math.min(1, Math.max(0, v.reduce((a, x, k) => a + (x - peau[k]) * dir[k], 0) / dir2));
+    c.setXYZ(i, ...v.map((x, k) => Math.min(1, Math.max(0, x + w * ecart[k]))));
+  }
+  c.needsUpdate = true;
+}
+
 export function creerBoutons(gltf, camera, element, surClic = () => {}) {
   const boutons = [];
   gltf.scene.traverse((o) => {
@@ -23,6 +46,8 @@ export function creerBoutons(gltf, camera, element, surClic = () => {}) {
     o.material.depthWrite = true;
     o.material.polygonOffset = true; // évite le scintillement au raccord peau
     o.material.polygonOffsetFactor = -2;
+    const couleur = COULEURS_REPEINTES[nomBoutonDepuisModele(o.name.slice(7))];
+    if (couleur) repeindre(o, couleur);
     boutons.push({
       nom: nomBoutonDepuisModele(o.name.slice(7)),
       objet: o,
