@@ -102,6 +102,7 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
   let bruleAppliquee = 0;
 
   return {
+    laser,                               // (pour l'outil d'analyse du placement)
     /** compile les shaders du laser au chargement (sinon petit freeze au 1er tir) */
     prechauffer(rendu, camera) {
       laser.montrerPourCompiler(true);
@@ -349,10 +350,11 @@ function choisirTrace(c, obstacles, camera, peau) {
   // point à (droite, haut) de l'œil, en mètres, vu de la caméra
   const ecran = (d, h) => new THREE.Vector3(c.x + D.x * d + H.x * h, c.y, c.z + D.z * d + H.z * h);
 
-  // le parcours voulu : part de la gauche (zone vide), passe sous l'œil, remonte à
-  // sa droite, puis revient sur l'œil par derrière (par le haut). On essaie des petites
+  // le parcours voulu (voir FORME), puis arrivée sur l'œil par le haut. On essaie des petites
   // variations de cette forme et on garde la première qui ne touche aucun obstacle.
-  const FORME = [[-1.35, 0.2], [-0.9, -0.7], [0, -0.85], [0.8, -0.45], [0.85, 0.35], [0.3, 0.8]];
+  // part de la gauche, contourne le bouton noir par la droite (dessous puis son côté
+  // droit), remonte le long de la gauche de l'œil, passe au-dessus et entre par le haut
+  const FORME = [[-1.45, 0.05], [-1.2, -0.8], [-0.6, -0.95], [-0.3, -0.5], [-0.5, 0.05], [-0.38, 0.55]];
   let meilleur = null, score = -Infinity;
   for (let essai = 0; essai < 1500 && score < 10; essai++) {
     const ampleur = essai === 0 ? 0 : Math.min(0.6, 0.05 + essai / 1500);    // d'abord la forme exacte
@@ -377,6 +379,7 @@ function creerLaser(scene, peau, centreOeil, obstacles, camera) {
     map: textureFaisceau(), transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   const plan = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const faisceau = new THREE.Group();
+  faisceau.name = "faisceau";
   for (let i = 0; i < 3; i++) {
     const m = new THREE.Mesh(plan, matFaisceau);
     m.rotation.y = (i * Math.PI) / 3;
@@ -524,6 +527,9 @@ function creerLaser(scene, peau, centreOeil, obstacles, camera) {
   groupe.visible = false;
 
   return {
+    objet: groupe,
+    courbe: trace.courbe,              // tracé au sol (pour l'outil d'analyse)
+    source: SOURCE,
     get surOeil() { return phase === "oeil"; },
     /** affiche tout le laser le temps de compiler ses shaders (pas de freeze au 1er tir) */
     montrerPourCompiler(oui) {

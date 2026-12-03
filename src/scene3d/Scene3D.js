@@ -9,9 +9,10 @@ import { creerCrasseChaussure } from "./crasse.js";
 import { creerBoutons } from "./boutons.js";
 import { creerNez } from "./nez.js";
 import { creerBarbie } from "./barbie.js";
-import { creerBouche } from "./bouche.js";
+import { creerBouche, REGLAGES_BOUCHE } from "./bouche.js";
+import { DEPLACEMENTS } from "./deplacements.js";
 import { creerOeil } from "./oeil.js";
-import { creerSparadrap } from "./sparadrap.js";
+import { creerSparadrap, PLACEMENT as PLACEMENT_SPARADRAP } from "./sparadrap.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
@@ -55,6 +56,12 @@ function cameraDepuisBlender(camera) {
   camera.quaternion.copy(monde.multiply(new THREE.Quaternion(qx, qy, qz, w)));
 }
 
+// poils de la plateforme visibles ou non (ceux du nez sont toujours là)
+const POILS_PLATEFORME = false;
+
+// de combien la chaussure (+ chewing-gum + crasse) est poussée vers le coin (0 = place d'origine)
+const DEPLACEMENT_CHAUSSURE = 0.35;
+
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
 // barbie : 1er clic = elle se retourne et plante son canon, 2e clic = retour à l'envers
@@ -64,7 +71,7 @@ const BOUTON_DE = {
   barbie: "orange",
   bouche: "rouge",
   oeil: "bleu",
-  sparadrap: "vert",
+  sparadrap: "noir", // (App.js : le bouton noir pilote le sparadrap)
 };
 
 export default class Scene3D {
@@ -247,18 +254,51 @@ export default class Scene3D {
       return;
     }
     this.scene.add(...modeles.map((g) => g.scene));
+    // chaussure + chewing-gum poussés vers le coin (la crasse et le laser suivent)
+    this.placerChaussure(chaussure, plateforme);
+    // décalages à plat réglés dans deplacements.js (0 = ne bouge pas)
+    const peauSol = plateforme.scene.getObjectByName("WEB_plateforme");
+    this.tournerAutourDuCentre(chaussure.scene, DEPLACEMENTS.chaussure.rotation);
+    this.deplacerSurPeau(chaussure.scene, DEPLACEMENTS.chaussure, peauSol);
+    this.tournerAutourDuCentre(nez.scene, DEPLACEMENTS.nez.rotation);
+    this.deplacerSurPeau(nez.scene, DEPLACEMENTS.nez, peauSol);
+    this.tournerAutourDuCentre(oeil.scene, DEPLACEMENTS.oeil.rotation);
+    this.deplacerSurPeau(oeil.scene, DEPLACEMENTS.oeil, peauSol);
     this.animations.chaussure = creerChaussure(chaussure);
     this.preparerNez(nez, plateforme);
     this.preparerOeil(oeil, plateforme);
     this.animations.nez = creerNez(nez);
     // la bouche : posée sur la peau, trou découpé dans la plateforme (avant la Barbie)
-    this.animations.bouche = creerBouche(bouche, plateforme);
+    const db = this.versSol(DEPLACEMENTS.bouche);
+    const [bx, by] = REGLAGES_BOUCHE.positionBlender;
+    this.animations.bouche = creerBouche(bouche, plateforme, {
+      ...REGLAGES_BOUCHE,
+      positionBlender: [bx + db.x, by - db.z], // Blender : y = -z
+      // la bouche tourne déjà autour de son centre
+      rotationDeg: REGLAGES_BOUCHE.rotationDeg + (DEPLACEMENTS.bouche.rotation || 0),
+    });
     // la Barbie se pose sur la peau de la plateforme de la scène (pas sur les poils)
     const peau = plateforme.scene.getObjectByName("WEB_plateforme");
     this.animations.barbie = creerBarbie(barbie, [peau]);
+    const dbar = this.versSol(DEPLACEMENTS.barbie); // sa hauteur est recalée en direct (sol.js)
+    this.animations.barbie.objet.position.x += dbar.x;
+    this.animations.barbie.objet.position.z += dbar.z;
+    this.tournerAutourDuCentre(this.animations.barbie.objet, DEPLACEMENTS.barbie.rotation);
     this.scene.add(this.animations.barbie.objet);
     // sparadrap + mouche : posé sur la peau (position / taille : PLACEMENT dans sparadrap.js)
-    this.animations.sparadrap = creerSparadrap(sparadrap, { peau });
+    const dsp = this.versSol(DEPLACEMENTS.sparadrap);
+    this.animations.sparadrap = creerSparadrap(sparadrap, {
+      peau,
+      placement: { x: PLACEMENT_SPARADRAP.x + dsp.x, z: PLACEMENT_SPARADRAP.z + dsp.z },
+    });
+    this.tournerAutourDuCentre(this.animations.sparadrap.objet, DEPLACEMENTS.sparadrap.rotation);
+    // posé juste au-dessus de la peau : aucun bout ne traverse
+    this.poserAuDessusDeLaPeau(this.animations.sparadrap.objet, peau, (o) => o.name.startsWith("Sparadrap"));
+    // boutons : petits déplacements à plat, ils gardent leur inclinaison
+    boutons.scene.traverse((o) => {
+      if (o.isMesh && o.name.startsWith("bouton_"))
+        this.deplacerSurPeau(o, DEPLACEMENTS.boutons[o.name.slice(7)], peau);
+    });
     this.boutons = creerBoutons(
       boutons,
       this.camera,
@@ -267,6 +307,10 @@ export default class Scene3D {
     );
 
     this.polirMateriaux();
+    // poils de la plateforme masqués pour l'instant (on les replacera mieux plus tard) ;
+    // ceux du nez restent. Pour les remettre : passer POILS_PLATEFORME à true.
+    const poilsPlateforme = plateforme.scene.getObjectByName("WEB_poils");
+    if (poilsPlateforme) poilsPlateforme.visible = POILS_PLATEFORME;
     // le tissu du sparadrap reste mat (le clearcoat effaçait les cœurs)
     this.animations.sparadrap.finaliserMateriaux();
     // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
@@ -299,8 +343,124 @@ export default class Scene3D {
       camera: this.camera,
     });
     this.animations.oeil.prechauffer(this.rendu, this.camera);
+    // objets de la scène, par élément (pour l'outil d'analyse du placement : analyse.js)
+    this.objets = {
+      "chaussure": [chaussure.scene, crasse].filter(Boolean),
+      "nez": [nez.scene],
+      "bouche": [bouche.scene],
+      "barbie": [this.animations.barbie.objet],
+      "sparadrap": [this.animations.sparadrap.objet],
+      "oeil + laser": [oeil.scene, this.animations.oeil.laser.objet],
+    };
+    for (const m of meshesBoutons) this.objets[m.name.replace("_", " ")] = [m];
+    if (import.meta.env.DEV) {
+      window.__scene3d = this;
+      // outil de placement : ouvrir la page avec ?analyse
+      if (new URLSearchParams(location.search).has("analyse"))
+        import("./analyse.js").then((m) => m.afficherAnalyse(this));
+    }
     for (const [nom, actif] of Object.entries(this.voulu))
       if (actif) this.setAnimation(nom, true);
+  }
+
+  /**
+   * Décalage { x, y } de deplacements.js -> vecteur au sol en coordonnées de la scène :
+   * x vers la droite de l'écran, y vers le fond (le haut de l'écran).
+   */
+  versSol(d = {}) {
+    const droite = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const fond = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    droite.y = 0; droite.normalize();
+    fond.y = 0; fond.normalize();
+    return droite.multiplyScalar(d.x || 0).addScaledVector(fond, d.y || 0);
+  }
+
+  /**
+   * Tourne un objet à plat (autour de la verticale) de « degres », autour du CENTRE
+   * de l'objet (pas de son point d'origine) : il reste au même endroit, à la même hauteur.
+   */
+  tournerAutourDuCentre(objet, degres) {
+    if (!objet || !degres) return;
+    objet.updateMatrixWorld(true);
+    const c = new THREE.Box3().setFromObject(objet).getCenter(new THREE.Vector3());
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(degres));
+    // l'objet est à la racine de la scène : sa position est en coordonnées monde
+    const p = objet.position.clone().sub(c).applyQuaternion(q).add(c);
+    objet.position.set(p.x, objet.position.y, p.z);
+    objet.quaternion.premultiply(q);
+    objet.updateMatrixWorld(true);
+  }
+
+  /**
+   * Pose un objet plat (le sparadrap) sur la peau : mesure la peau en 9 points sous
+   * lui et le place juste au-dessus du point le plus haut (rien ne traverse).
+   */
+  poserAuDessusDeLaPeau(objet, peau, filtre = () => true, ecart = 0.004) {
+    if (!objet || !peau) return;
+    objet.updateMatrixWorld(true);
+    const b = new THREE.Box3();
+    objet.traverse((m) => { if (m.isMesh && filtre(m)) b.expandByObject(m); });
+    if (b.isEmpty()) return;
+    const rayon = new THREE.Raycaster(), bas = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+    let plusHaut = -Infinity;
+    for (const fx of [0.1, 0.5, 0.9]) for (const fz of [0.1, 0.5, 0.9]) {
+      rayon.set(o.set(b.min.x + (b.max.x - b.min.x) * fx, 50, b.min.z + (b.max.z - b.min.z) * fz), bas);
+      const t = rayon.intersectObject(peau, false)[0];
+      if (t) plusHaut = Math.max(plusHaut, t.point.y);
+    }
+    if (plusHaut > -Infinity) objet.position.y += plusHaut + ecart - b.min.y;
+    objet.updateMatrixWorld(true);
+  }
+
+  /** déplace un objet à plat de { x, y } (deplacements.js) et le recale sur la peau */
+  deplacerSurPeau(objet, d, peau) {
+    if (!objet || !peau || !d || (!d.x && !d.y)) return;
+    const v = this.versSol(d);
+    const rayon = new THREE.Raycaster();
+    const hauteur = (x, z) => {
+      rayon.set(new THREE.Vector3(x, 50, z), new THREE.Vector3(0, -1, 0));
+      return rayon.intersectObject(peau, false)[0]?.point.y;
+    };
+    objet.updateMatrixWorld(true);
+    const c = new THREE.Box3().setFromObject(objet).getCenter(new THREE.Vector3());
+    const avant = hauteur(c.x, c.z), apres = hauteur(c.x + v.x, c.z + v.z);
+    objet.position.x += v.x;
+    objet.position.z += v.z;
+    if (avant !== undefined && apres !== undefined) objet.position.y += apres - avant;
+    objet.updateMatrixWorld(true);
+  }
+
+  /**
+   * Pousse la chaussure (et son chewing-gum) vers le coin de la plateforme le plus
+   * proche, de DEPLACEMENT_CHAUSSURE, puis la recale en hauteur sur la peau.
+   */
+  placerChaussure(chaussure, plateforme) {
+    const peau = plateforme.scene.getObjectByName("WEB_plateforme");
+    if (!peau || DEPLACEMENT_CHAUSSURE <= 0) return;
+    this.scene.updateMatrixWorld(true);
+    const boite = new THREE.Box3().setFromObject(chaussure.scene);
+    const centre = boite.getCenter(new THREE.Vector3());
+    const bord = new THREE.Box3().setFromObject(peau);
+    // coin de la plateforme le plus proche de la chaussure
+    const coin = new THREE.Vector3(
+      centre.x - bord.min.x < bord.max.x - centre.x ? bord.min.x : bord.max.x,
+      0,
+      centre.z - bord.min.z < bord.max.z - centre.z ? bord.min.z : bord.max.z,
+    );
+    const dir = new THREE.Vector3(coin.x - centre.x, 0, coin.z - centre.z).normalize();
+    // hauteur de la peau avant / après : la chaussure reste posée dessus
+    const rayon = new THREE.Raycaster();
+    const hauteur = (x, z) => {
+      rayon.set(new THREE.Vector3(x, 50, z), new THREE.Vector3(0, -1, 0));
+      return rayon.intersectObject(peau, false)[0]?.point.y;
+    };
+    const avant = hauteur(centre.x, centre.z);
+    const nx = centre.x + dir.x * DEPLACEMENT_CHAUSSURE, nz = centre.z + dir.z * DEPLACEMENT_CHAUSSURE;
+    const apres = hauteur(nx, nz);
+    chaussure.scene.position.x += dir.x * DEPLACEMENT_CHAUSSURE;
+    chaussure.scene.position.z += dir.z * DEPLACEMENT_CHAUSSURE;
+    if (avant !== undefined && apres !== undefined) chaussure.scene.position.y += apres - avant;
+    chaussure.scene.updateMatrixWorld(true);
   }
 
   /**
