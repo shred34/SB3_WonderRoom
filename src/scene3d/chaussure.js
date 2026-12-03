@@ -21,6 +21,16 @@ export const REGLAGES_MOUCHE = {
   // la plaie est posée sous la semelle : elle commence à cette distance avant le bord
   // du talon et file vers la pointe (cachée basket posée, visible talon levé)
   retraitPlaie: 0.06,
+  // aspect de la plaie : sa texture de relief (normal map) dessine une entaille en creux ;
+  // à 1, avec une lumière rasante et le vernis de polirMateriaux, elle paraît très enfoncée
+  reliefPlaie: 0.3, // 0 = plate, 1 = relief d'origine
+  brillancePlaie: 0.02, // vernis (clearcoat, 0..1, garder > 0 : à 0 le rendu se voile de gris) ; null = polirMateriaux
+  refletPlaie: 0.15, // force des reflets (sinon la lumière bleutée la voile de gris)
+  // la plaie est calquée sur les triangles de la peau ; si la peau est affichée plus haut
+  // (displacement map dans sa matière), elle passerait dessous. On la soulève de ce
+  // déplacement (calculé tout seul) + cette marge (unités scène). À augmenter si la
+  // plaie est encore en partie cachée par la peau.
+  margePeau: 0.006,
   // vol devant la basket (unités scène) : grands huit côté caméra
   devant: 0.4, // distance entre l'avant de la basket et le centre du vol
   hauteurBoucle: 0.42, // hauteur du vol au-dessus de la peau
@@ -202,8 +212,16 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
     return { point: t.point, normale: n };
   };
   if (peau) peau.updateWorldMatrix(true, false);
+  // hauteur dont la peau est affichée au-dessus de ses triangles (displacement map)
+  const matPeau = peau ? [peau.material].flat()[0] : null;
+  const deplacementPeau = matPeau?.displacementMap
+    ? Math.max(0, (matPeau.displacementScale ?? 1) + (matPeau.displacementBias ?? 0)) *
+      Math.max(...peau.getWorldScale(new THREE.Vector3()).toArray())
+    : 0;
+  const leveePeau = deplacementPeau + R.margePeau;
   const sol = toucher(ancre.x, ancre.z);
   const A = sol ? sol.point.clone() : ancre.clone();
+  if (sol) A.addScaledVector(sol.normale, deplacementPeau); // sur la peau telle qu'affichée
 
   // direction de fuite : du milieu de la semelle vers le talon, et jusqu'où va le talon
   const E = new THREE.Vector3(-1, 0, 0);
@@ -300,6 +318,20 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
       plaieGLB.material,
     );
     plaie.name = "Plaie";
+    // soulevée au niveau de la peau affichée (sinon elle passe en partie dessous)
+    {
+      const p = plaie.geometry.attributes.position,
+        nn = plaie.geometry.attributes.normal;
+      for (let i = 0; i < p.count; i++)
+        p.setXYZ(
+          i,
+          p.getX(i) + nn.getX(i) * leveePeau,
+          p.getY(i) + nn.getY(i) * leveePeau,
+          p.getZ(i) + nn.getZ(i) * leveePeau,
+        );
+      p.needsUpdate = true;
+      plaie.geometry.computeBoundingSphere();
+    }
     objet.parent.add(plaie);
   }
 
@@ -716,6 +748,13 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
         plaie.receiveShadow = true;
         plaie.renderOrder = 1;
         for (const mat of [plaie.material].flat()) {
+          // relief et vernis modérés (sinon l'entaille paraît creusée dans la peau)
+          mat.normalScale?.set(R.reliefPlaie, R.reliefPlaie);
+          if ("specularIntensity" in mat) mat.specularIntensity = R.refletPlaie;
+          if (R.brillancePlaie != null && "clearcoat" in mat) {
+            mat.clearcoat = R.brillancePlaie;
+            mat.clearcoatRoughness = 0.3;
+          }
           mat.transparent = true;
           mat.depthWrite = false;
           mat.polygonOffset = true;

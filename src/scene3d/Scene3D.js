@@ -13,6 +13,7 @@ import { creerBouche, REGLAGES_BOUCHE } from "./bouche.js";
 import { DEPLACEMENTS } from "./deplacements.js";
 import { creerOeil } from "./oeil.js";
 import { creerCrachatEcran } from "./crachatEcran.js";
+import { creerPoils } from "./poils.js";
 import {
   creerSparadrap,
   PLACEMENT as PLACEMENT_SPARADRAP,
@@ -376,6 +377,31 @@ export default class Scene3D {
           peau,
         );
     });
+    // poils de la plateforme (poils.js) : semés sur la peau en évitant tout ce qui est
+    // posé dessus, ils ondulent doucement (les anciens WEB_poils restent masqués)
+    const boiteSparadrapPoils = new THREE.Box3();
+    this.animations.sparadrap.objet.updateMatrixWorld(true);
+    this.animations.sparadrap.objet.traverse((o) => {
+      if (o.isMesh && o.name.startsWith("Sparadrap"))
+        boiteSparadrapPoils.expandByObject(o);
+    });
+    const boutonsPoils = [];
+    boutons.scene.traverse((o) => {
+      if (o.isMesh && o.name.startsWith("bouton_")) boutonsPoils.push(o);
+    });
+    this.poils = creerPoils(peau, {
+      scene: this.scene,
+      obstacles: [
+        chaussure.scene,
+        this.animations.chaussure.objetMouche,
+        nez.scene,
+        oeil.scene,
+        bouche.scene,
+        this.animations.barbie.objet,
+        boiteSparadrapPoils,
+        ...boutonsPoils,
+      ],
+    });
     this.boutons = creerBoutons(
       boutons,
       this.camera,
@@ -407,6 +433,8 @@ export default class Scene3D {
     this.animations.sparadrap.finaliserMateriaux();
     // la plaie sous le talon (décalque) et le jus de mouche
     this.animations.chaussure.finaliserMateriaux();
+    // poils de la plateforme : satinés (pas vernis), sans ombre portée
+    this.poils.finaliserMateriaux();
     // le sang de la Barbie : reflets nets mais sans vernis (sinon il devient rose laiteux)
     this.animations.barbie.finaliserMateriaux();
     // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
@@ -455,6 +483,7 @@ export default class Scene3D {
         this.animations.sparadrap.chewingGum,
       ].filter(Boolean),
       "oeil + laser": [oeil.scene, this.animations.oeil.laser.objet],
+      poils: [this.poils.objet],
     };
     for (const m of meshesBoutons) this.objets[m.name.replace("_", " ")] = [m];
     if (import.meta.env.DEV) {
@@ -750,6 +779,7 @@ export default class Scene3D {
     const dt = Math.min(this.horloge.getDelta(), 0.1);
     for (const anim of Object.values(this.animations)) anim.update(dt);
     this.boutons?.update(dt);
+    this.poils?.update(dt); // poils de la plateforme qui ondulent
     this.crachatEcran?.update(dt);
     this.rendu.render(this.scene, this.camera);
     this.crachatEcran?.dessiner(this.rendu); // la glaire, par-dessus l'image
