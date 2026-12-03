@@ -11,11 +11,11 @@ import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
 // Le modèle fait 6,82 unités de long à l'échelle 1 (le long de X),
 // la partie qui se décolle est du côté +X.
 export const PLACEMENT = {
-  x: 0.0, // position sur la plateforme
-  z: 0.0,
+  x: 0.75, // position sur la plateforme (à plat comme avant, un peu plus à droite)
+  z: 2.3, // plus près du bord avant
   rotationY: 0, // radians, pour orienter le sparadrap
-  echelle: 0.3, // 0.3 -> ~2 unités de long
-  decalageY: 0.005, // petit décalage au-dessus de la peau (évite le z-fighting)
+  echelle: 0.25, // 0.3 -> ~2 unités de long
+  decalageY: 0.003, // petit décalage au-dessus de la peau (évite le z-fighting)
 };
 
 /**
