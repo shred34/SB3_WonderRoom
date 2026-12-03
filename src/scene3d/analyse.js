@@ -1,7 +1,7 @@
 // Outil de développement : analyse du placement, VU DEPUIS LA CAMÉRA.
 // Joue toutes les animations image par image et accumule, pour chaque élément,
 // toute la zone d'écran qu'il occupe pendant son mouvement. Les zones de deux
-// éléments qui se chevauchent sont marquées en rouge, avec la liste des conflits.
+// Overlapping elements are marked in red, with a list of conflicts.
 // Vérifie aussi en 3D si le faisceau du laser traverse un objet.
 //
 // Utilisation (console du navigateur, en mode dev) :
@@ -109,7 +109,7 @@ export async function analyserPlacement(s3d, { duree = 11, retour = 5, pas = 1 /
     }
   }
 
-  // --- image : la vue normale + zones colorées + conflits en rouge ---
+  // --- Image: normal view + colored regions + conflicts in red ---
   rendu.setRenderTarget(cible);
   rendu.setClearColor(0xf2b6d6, 1);
   rendu.clear();

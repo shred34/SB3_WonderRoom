@@ -1,7 +1,7 @@
 // L'œil (oeil_scene.glb, exporté de Blender par creer_oeil.py) + le laser (en code).
 //   activer()    : l'œil s'ouvre, regarde autour de lui (et cligne), puis le laser
 //                  arrive d'une source fixe hors champ, balaie la peau en la
-//                  noircissant (fumée), et finit sur l'œil, qui noircit
+//                  darkening the skin with smoke, and ends at the eye, which darkens
 //   desactiver() : le laser repart, l'œil se ferme
 // Chaque appel réagit tout de suite, même au milieu d'une animation.
 import * as THREE from "three";
@@ -38,7 +38,7 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
     if (o.isMesh && o.morphTargetDictionary && "ouvert_1" in o.morphTargetDictionary) paupieres.push(o);
   });
 
-  // matériaux du globe : copiés pour pouvoir les noircir sans toucher aux autres
+  // Clone the globe materials so they can be darkened independently.
   const matsGlobe = [];
   globe.traverse((o) => {
     if (!o.isMesh) return;
@@ -70,7 +70,7 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
   }
   appliquerOuverture(0);
 
-  // brûlure du globe : une tache qui noircit là où le laser frappe (centre de l'iris)
+  // Globe burn: a spot darkens where the laser hits (center of the iris).
   // et s'étend tant qu'il reste. Couleurs de sommets, dans le repère du globe :
   // la tache suit l'œil quand il bouge.
   racine.updateMatrixWorld(true);
@@ -164,7 +164,7 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
       euler.set(regard.x, regard.y, 0);
       globe.quaternion.copy(qRepos).multiply(qRegard.setFromEuler(euler));
 
-      // --- sous le laser : le globe noircit peu à peu (surtout à l'impact), puis récupère ---
+      // --- Under the laser, the globe darkens gradually (especially at impact), then recovers. ---
       brule = laser.surOeil ? Math.min(1, brule + dt / 4) : Math.max(0, brule - dt / 4);
       if (Math.abs(brule - bruleAppliquee) > 0.01 || (brule === 0 && bruleAppliquee !== 0)) {
         bruleAppliquee = brule;
@@ -185,7 +185,7 @@ const VITESSE_LASER = 1.9;        // m/s le long du tracé
 const DUREE_ARRIVEE = 0.45, DUREE_DEPART = 0.35;
 const MAX_BRULURES = 260;
 const PAS_BRULURE = 0.032;      // une tache tous les 3.2 cm de trajet (continu, même si ça rame)
-const OPACITE_BRULURE = 0.45;     // trace noire un peu légère
+const OPACITE_BRULURE = 0.45;     // slightly subtle black trail
 const RAYON_ZONE = 2.6;          // zone de peau autour de l'œil où le laser peut aller
 const NB_FUMEES = 24;
 const R_FIN = 0.46;              // le balayage finit à cette distance de l'œil (au-dessus de la paupière du haut)
@@ -224,7 +224,7 @@ function textureLueur() {
   return t;
 }
 
-/** dégradé en travers du rayon : large cœur blanc, bords rose clair */
+/** Gradient across the beam: broad white core, light-pink edges. */
 function textureFaisceau() {
   const c = document.createElement("canvas");
   c.width = 128; c.height = 4;
@@ -352,7 +352,7 @@ function choisirTrace(c, obstacles, camera, peau) {
 
   // le parcours voulu (voir FORME), puis arrivée sur l'œil par le haut. On essaie des petites
   // variations de cette forme et on garde la première qui ne touche aucun obstacle.
-  // part de la gauche, contourne le bouton noir par la droite (dessous puis son côté
+  // starts on the left, passes around the black button on the right (underneath, then along its side
   // droit), remonte le long de la gauche de l'œil, passe au-dessus et entre par le haut
   const FORME = [[-1.45, 0.05], [-1.2, -0.8], [-0.6, -0.95], [-0.3, -0.5], [-0.5, 0.05], [-0.38, 0.55]];
   let meilleur = null, score = -Infinity;
@@ -389,7 +389,7 @@ function creerLaser(scene, peau, centreOeil, obstacles, camera) {
   const impact = new THREE.Sprite(new THREE.SpriteMaterial({
     map: textureRonde("rgba(255,245,240,1)", "rgba(255,70,80,0)"), depthWrite: false, transparent: true,
     toneMapped: false }));
-  // « lumière » : un halo rouge plaqué sur la peau autour de l'impact. Ce n'est pas
+  // "Light": a red halo on the skin around the impact. This is not
   // une vraie lampe : pas d'ombre, pas de reflet sur la cornée, rien à recalculer
   const lueur = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({
     map: textureLueur(), transparent: true, depthWrite: false, opacity: 0.55,

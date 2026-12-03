@@ -1,4 +1,4 @@
-// Sparadrap rose + mouche : bouton vert (marche / arrêt, comme les autres animations)
+// Pink sparadrap + fly: black button toggles the animation like the others.
 //   activer()    -> le sparadrap se décolle à moitié, la mouche se reforme et
 //                   vole en huit au-dessus tant que l'animation reste active
 //   desactiver() -> la mouche se repose, le sparadrap se recolle et l'écrase (jus)
@@ -105,7 +105,7 @@ export function creerSparadrap(
           m.clearcoat = 0.15;
           m.clearcoatRoughness = 0.5;
           m.envMapIntensity = 0.5;
-          m.color?.setRGB(1, 0.74, 0.87); // rose plus soutenu sous AgX
+          m.color?.setRGB(1, 0.74, 0.87); // deeper pink under AgX
           m.needsUpdate = true;
         }
       });

@@ -3,41 +3,54 @@ import FirebaseConfig from "../config/firebaseConfig.js";
 /**
  * Signaux des boutons, partagés via Firebase entre les environnements.
  *
- * Chaque appui écrit dans  wonderroom/boutons/<nom>  :
- *   { id: "unique", source: "<UID de l'écran>", t: <heure> }
- * Tous les écrans (le nôtre compris) écoutent ce chemin et réagissent quand
- * l'id d'un bouton change. Un bouton d'un autre environnement peut donc
- * déclencher nos animations, et inversement.
+ * Chaque appui écrit dans /connections/<UID>/<nom> :
+ *   { date, name, position, target }
  */
-export const CHEMIN_BOUTONS = "wonderroom/boutons";
+// export const CHEMIN_BOUTONS = `/connections/${FirebaseConfig.UID}`;
 
 /** Envoie l'appui d'un bouton sur Firebase. */
-export function envoyerBouton(nom) {
-  FirebaseConfig.sendData(`${CHEMIN_BOUTONS}/${nom}`, {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    source: FirebaseConfig.UID ?? "inconnu",
-    t: Date.now(),
+export function envoyerBouton(nom, position) {
+  console.log("UID", FirebaseConfig.UID);
+  FirebaseConfig.sendData(`${`/connections/${FirebaseConfig.UID}`}/${nom}`, {
+    // id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    // source: FirebaseConfig.UID ?? "inconnu",
+    // t: Date.now(),
+    date: Date.now(),
+    name: FirebaseConfig.UID ?? "inconnu",
+    position: position ? "down" : "up",
+    target: nom,
   });
 }
 
 /**
- * Écoute les appuis. surBouton(nom, signal) est appelé à chaque NOUVEL appui.
- * Les valeurs déjà présentes au chargement sont ignorées (pas de rejeu).
+ * Écoute les appuis. surBouton(signal, source) est appelé quand un bouton
+ * change. Les valeurs déjà présentes au chargement sont ignorées (pas de rejeu).
  * Renvoie une fonction pour arrêter l'écoute.
  */
 export function ecouterBoutons(surBouton) {
-  let derniers = null;                        // nom -> dernier id vu
-  return FirebaseConfig.listenToData(CHEMIN_BOUTONS, (data) => {
+  let premierSnapshot = true;
+  const derniers = new Map();
+
+  return FirebaseConfig.listenToData(`/connections/`, (data) => {
     const actuels = data ?? {};
-    if (derniers === null) {                  // premier appel : état existant
-      derniers = Object.fromEntries(
-        Object.entries(actuels).map(([nom, s]) => [nom, s?.id]));
-      return;
+    for (const [source, boutons] of Object.entries(actuels)) {
+      if (!boutons || typeof boutons !== "object") continue;
+
+      for (const [nom, signal] of Object.entries(boutons)) {
+        if (!signal || typeof signal !== "object" || signal.target !== nom) {
+          continue;
+        }
+
+        const cle = `${source}/${nom}`;
+        const version = `${signal.date}/${signal.position}`;
+        const derniereVersion = derniers.get(cle);
+        derniers.set(cle, version);
+
+        if (premierSnapshot || derniereVersion === version) continue;
+        surBouton(signal, source);
+      }
     }
-    for (const [nom, signal] of Object.entries(actuels)) {
-      if (!signal?.id || signal.id === derniers[nom]) continue;
-      derniers[nom] = signal.id;
-      surBouton(nom, signal);
-    }
+
+    premierSnapshot = false;
   });
 }
