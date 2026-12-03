@@ -302,9 +302,15 @@ export default class Scene3D {
     // la Barbie se pose sur la peau de la plateforme de la scène (pas sur les poils)
     const peau = plateforme.scene.getObjectByName("WEB_plateforme");
     this.animations.barbie = creerBarbie(barbie, [peau]);
+<<<<<<< HEAD
     // déplacée à plat et recalée sur la peau (sa hauteur n'est plus recalée en direct :
     // le contact au sol est dans l'animation, les dents de la fourchette s'enfoncent exprès)
     this.deplacerSurPeau(this.animations.barbie.objet, DEPLACEMENTS.barbie, peau);
+=======
+    const dbar = this.versSol(DEPLACEMENTS.barbie); // sa hauteur est recalée en direct (sol.js)
+    this.animations.barbie.objet.position.x += dbar.x;
+    this.animations.barbie.objet.position.z += dbar.z;
+>>>>>>> 99027470c0bdd37c23d5751e03aa6a0c6c4579bf
     this.tournerAutourDuCentre(
       this.animations.barbie.objet,
       DEPLACEMENTS.barbie.rotation,

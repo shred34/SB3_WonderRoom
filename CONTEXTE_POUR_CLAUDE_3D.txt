@@ -122,13 +122,13 @@ Changements faits de ce côté :
   Constante CAMERA (valeurs Blender) + fonction cameraDepuisBlender().
   OrbitControls supprimé. redimensionner() garde tout le cadre 6 x 4 visible.
   Si la caméra change dans Blender : donner ses nouvelles valeurs.
-- Scene3D.js : fond rose 0xf5b8c9 (aussi dans style.css).
+- Scene3D.js : pink background 0xf5b8c9 (also in style.css).
 - boutons.js : un clic BASCULE le bouton (reste enfoncé, 2e clic = relâché).
   Nouveau : setEnfonce(nom, bool), estEnfonce(nom).
-- Scene3D.js : BOUTON_DE = { chaussure: "rose" } ; setAnimation() enfonce ou
+- Scene3D.js : BOUTON_DE = { chaussure: "pink" } ; setAnimation() enfonce ou
   relâche le bouton lié. Pour une nouvelle animation, ajoute-la dans
   this.voulu ET dans BOUTON_DE.
-- App.js : plein écran (#scene), clic rose -> basculerAnimation("chaussure").
+- App.js : plein écran (#scene), pink button click -> basculerAnimation("chaussure").
   Pas encore de Firebase.
 
 
