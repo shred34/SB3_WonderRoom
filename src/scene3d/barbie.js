@@ -10,7 +10,6 @@
 // une seule fois, au chargement.
 import * as THREE from "three";
 
-<<<<<<< HEAD
 // Position sur la plateforme (unités Three.js, repère du monde). À ajuster à l'œil.
 export const PLACEMENT = {
   x: 1.6,
@@ -47,21 +46,6 @@ export const SEGMENTS = {
 const FONDU_ENCHAINE = 0.35; // s, quand on change de sens en plein mouvement
 const FONDU_REPOS = 0.6; // s, retour direct à la pose de repos (désactivé avant l'impact)
 
-=======
-// Placement sur la plateforme (repère Three.js). Réglé pour plateforme_peau_v2 :
-// derrière à droite, à côté de la chaussure, la tête vers le nez.
-// (anciennes valeurs Blender : x -0.05, y -0.95, rotation Z 330°)
-export const PLACEMENT = {
-  x: -0.05,
-  z: 0.95,
-  rotationY: THREE.MathUtils.degToRad(330), // radians, autour de la verticale
-  echelle: 1.2,
-  fondu: 1.8, // durée (s) du fondu du sang au redémarrage
-};
-
-const CLIPS = ["barbie_stab", "barbie"];
-
->>>>>>> 99027470c0bdd37c23d5751e03aa6a0c6c4579bf
 /**
  * @param {import('three/addons/loaders/GLTFLoader.js').GLTF} gltf  barbie.glb
  * @param {THREE.Mesh[]} plateformes  la peau sur laquelle la poser
