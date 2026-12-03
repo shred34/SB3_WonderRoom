@@ -1,4 +1,4 @@
-// Scène 3D : plateforme de peau, chaussure + chewing-gum, 6 boutons.
+// Scène 3D : plateforme de peau, basket + mouche, sparadrap + chewing-gum, 6 boutons.
 // Aucun import Firebase ici : App.js pilote la scène avec les méthodes publiques.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -23,8 +23,10 @@ import {
 // barbie.glb : la Barbie et son animation (contact au sol inclus ; posée une fois sur la peau par barbie.js)
 // bouche_crachat.glb : bouche d'ado + appareil dentaire, clip "crachat" (incrustée par bouche.js)
 // oeil_scene.glb : l'œil (creer_oeil.py), déjà placé sur la plateforme ; le laser est en code (oeil.js)
-// sparadrap_mouche.glb: pink bandage + fly, clips Ouverture / Vol_Boucle / Fermeture
-//   (posé sur la peau par sparadrap.js, réglages dans PLACEMENT)
+// sparadrap.glb : sparadrap rose + mouche, clips Ouverture / Vol_Boucle / Fermeture.
+//   Animations interverties : la mouche, la plaie et le jus passent sous le talon de
+//   la basket (chaussure.js), le chewing-gum de chaussure.glb passe sous le sparadrap
+//   (sparadrap.js, réglages dans PLACEMENT et REGLAGES_CHEWING_GUM)
 const MODELES = [
   "/plateforme_web.glb",
   "/chaussure.glb",
@@ -65,12 +67,19 @@ const POILS_PLATEFORME = false;
 
 // Pink board below the platform (scene background)
 const PLANCHE = {
-  centre: "#fde2ee", // gradient from very light pink below the platform…
-  bord: "#e9579b", // … to a deeper pink toward the edge
-  luminosite: 0.45, // compense l'éclairage de la scène (plus haut = plus clair)
+  centre: "#ff9bca", // gradient from very light pink below the platform…
+  bord: "rgb(251, 197, 222)", // … to a deeper pink toward the edge
+  luminosite: 1, // compense l'éclairage de la scène (plus haut = plus clair)
   hauteur: -0.44, // dessus de la planche = dessous de la plateforme (recalé au chargement)
   epaisseur: 0.3,
   bordAvant: 1.5, // bord avant hors de l'image : la planche remplit tout le fond
+  // relief de la planche : image de grain utilisée comme carte de profondeur (bumpMap)
+  // (clair = bosse, sombre = creux). Fichier à mettre dans public/.
+  grain: {
+    image: "/grain.jpg",
+    taille: 3, // largeur couverte par une image, en unités de scène (plus petit = grain plus fin)
+    relief: 1, // force du relief (bumpScale)
+  },
 };
 
 // de combien la chaussure (+ chewing-gum + crasse) est poussée vers le coin (0 = place d'origine)
@@ -189,16 +198,16 @@ export default class Scene3D {
     this.environnement = pmrem.fromScene(piece, 0.02);
     piece.dispose();
     pmrem.dispose();
-    this.scene.environment = this.environnement.texture;
-    this.scene.environmentIntensity = 0.5;
+    // this.scene.environment = this.environnement.texture;
+    // this.scene.environmentIntensity = 0.5;
 
     // key : lumière principale, ombres douces
     const key = new THREE.DirectionalLight(0xfff3e6, 2.8);
-    key.position.set(3, 6, 3);
+    key.position.set(3, 2, 3);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.radius = 14; // ombres floues (diffuses)
-    key.shadow.intensity = 0.55; // and lighter (1 = black)
+    key.shadow.intensity = 0.05; // and lighter (1 = black)
     key.shadow.bias = -0.0003;
     key.shadow.normalBias = 0.02;
     Object.assign(key.shadow.camera, {
@@ -209,16 +218,32 @@ export default class Scene3D {
       near: 0.5,
       far: 20,
     });
-    this.scene.add(key);
+    // this.scene.add(key);
 
     // rim : contre-jour froid, fait briller les bords
     const rim = new THREE.DirectionalLight(0x9ec5ff, 2.0);
     rim.position.set(-4, 3, -5);
-    this.scene.add(rim);
+    rim.castShadow = true;
+    rim.shadow.mapSize.set(2048, 2048);
+    rim.shadow.radius = 14; // ombres floues (diffuses)
+    rim.shadow.intensity = 0.55; // and lighter (1 = black)
+    rim.shadow.bias = -0.0003;
+    rim.shadow.normalBias = 0.02;
+    // this.scene.add(rim);
 
     // fill : adoucit les ombres, côté caméra
     const fill = new THREE.DirectionalLight(0xffd9c0, 2);
-    fill.position.set(-5, 2, 4);
+    fill.position.set(-3, 5, 10);
+    fill.castShadow = true;
+    fill.shadow.mapSize.set(4096, 4096);
+    fill.shadow.radius = 20; // ombres floues (diffuses)
+    fill.shadow.intensity = 0.35; // and lighter (1 = black)
+    fill.shadow.bias = -0.0003;
+    fill.shadow.normalBias = 0.02;
+    // this.scene.add(fill);
+
+    this.scene.add(key);
+    this.scene.add(rim);
     this.scene.add(fill);
   }
 
@@ -285,7 +310,12 @@ export default class Scene3D {
     this.deplacerSurPeau(nez.scene, DEPLACEMENTS.nez, peauSol);
     this.tournerAutourDuCentre(oeil.scene, DEPLACEMENTS.oeil.rotation);
     this.deplacerSurPeau(oeil.scene, DEPLACEMENTS.oeil, peauSol);
-    this.animations.chaussure = creerChaussure(chaussure);
+    // la basket prend la mouche, la plaie et le jus du sparadrap (sous son talon)
+    // et rend son chewing-gum (animations.chaussure.chewingGum) pour le sparadrap
+    this.animations.chaussure = creerChaussure(chaussure, {
+      mouche: sparadrap,
+      peau: peauSol,
+    });
     this.preparerNez(nez, plateforme);
     this.preparerOeil(oeil, plateforme);
     this.animations.nez = creerNez(nez);
@@ -314,10 +344,11 @@ export default class Scene3D {
       DEPLACEMENTS.barbie.rotation,
     );
     this.scene.add(this.animations.barbie.objet);
-    // sparadrap + mouche : posé sur la peau (position / taille : PLACEMENT dans sparadrap.js)
+    // sparadrap + chewing-gum dessous : posé sur la peau (position / taille : PLACEMENT dans sparadrap.js)
     const dsp = this.versSol(DEPLACEMENTS.sparadrap);
     this.animations.sparadrap = creerSparadrap(sparadrap, {
       peau,
+      chewingGum: this.animations.chaussure.chewingGum,
       placement: {
         x: PLACEMENT_SPARADRAP.x + dsp.x,
         z: PLACEMENT_SPARADRAP.z + dsp.z,
@@ -369,6 +400,8 @@ export default class Scene3D {
     if (poilsPlateforme) poilsPlateforme.visible = POILS_PLATEFORME;
     // le tissu du sparadrap reste mat (le clearcoat effaçait les cœurs)
     this.animations.sparadrap.finaliserMateriaux();
+    // la plaie sous le talon (décalque) et le jus de mouche
+    this.animations.chaussure.finaliserMateriaux();
     // le sang de la Barbie : reflets nets mais sans vernis (sinon il devient rose laiteux)
     this.animations.barbie.finaliserMateriaux();
     // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
@@ -404,11 +437,18 @@ export default class Scene3D {
     this.animations.oeil.prechauffer(this.rendu, this.camera);
     // objets de la scène, par élément (pour l'outil d'analyse du placement : analyse.js)
     this.objets = {
-      chaussure: [chaussure.scene, crasse].filter(Boolean),
+      chaussure: [
+        chaussure.scene,
+        crasse,
+        this.animations.chaussure.objetMouche,
+      ].filter(Boolean),
       nez: [nez.scene],
       bouche: [bouche.scene],
       barbie: [this.animations.barbie.objet],
-      sparadrap: [this.animations.sparadrap.objet],
+      sparadrap: [
+        this.animations.sparadrap.objet,
+        this.animations.sparadrap.chewingGum,
+      ].filter(Boolean),
       "oeil + laser": [oeil.scene, this.animations.oeil.laser.objet],
     };
     for (const m of meshesBoutons) this.objets[m.name.replace("_", " ")] = [m];
@@ -461,8 +501,12 @@ export default class Scene3D {
       sheen: 0.6,
       sheenColor: new THREE.Color("#ffe3ef"),
       sheenRoughness: 0.8,
-      bumpMap: textureGrain(largeur, longueur),
-      bumpScale: 0.4,
+      bumpMap: textureGrain(
+        largeur,
+        longueur,
+        this.rendu.capabilities.getMaxAnisotropy(),
+      ),
+      bumpScale: PLANCHE.grain.relief,
       toneMapped: false, // preserves the pink (scene rendering desaturates colors)
     });
     const planche = new THREE.Mesh(geo, mat);
@@ -751,21 +795,19 @@ function textureDegrade() {
   return t;
 }
 
-/** grain très fin (relief) répété sur la planche : l'aspect « moquette rase » */
-function textureGrain(largeur, longueur) {
-  const T = 256;
-  const c = document.createElement("canvas");
-  c.width = c.height = T;
-  const g = c.getContext("2d");
-  const img = g.createImageData(T, T);
-  for (let i = 0; i < T * T; i++) {
-    const v = 110 + Math.random() * 40;
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
-  }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
+/**
+ * Relief de la planche (l'aspect « moquette rase ») : l'image de grain sert de
+ * carte de profondeur, répétée sans déformer ses pixels.
+ */
+function textureGrain(largeur, longueur, anisotropie = 1) {
+  const { image, taille } = PLANCHE.grain;
+  const t = new THREE.TextureLoader().load(image, (tex) => {
+    // garde les proportions de l'image (pixels carrés sur la planche)
+    const ratio = tex.image.height / tex.image.width;
+    tex.repeat.set(largeur / taille, longueur / (taille * ratio));
+  });
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(largeur / 0.6, longueur / 0.6); // un motif tous les 60 cm : grain de ~2 mm
+  t.repeat.set(largeur / taille, longueur / taille); // provisoire, avant chargement
+  t.anisotropy = anisotropie; // vue rasante : évite que le grain se brouille au fond
   return t;
 }
