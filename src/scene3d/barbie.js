@@ -12,12 +12,12 @@ import * as THREE from "three";
 
 // Position sur la plateforme (unités Three.js, repère du monde). À ajuster à l'œil.
 export const PLACEMENT = {
-  x: 1.9,
-  z: 0.2,
-
-  rotationY: 1.2, // radians, autour de la verticale
-  echelle: 1.3,
-  fondu: 3, // durée (s) du fondu du sang au redémarrage
+  x: 1.6,
+  z: 0.4,
+  y: 0.1,
+  rotationY: 1, // radians, autour de la verticale
+  echelle: 1.2,
+  fondu: 1.8,
 };
 
 // Aspect du sang, appliqué par finaliserMateriaux() APRÈS polirMateriaux() de Scene3D.
@@ -91,6 +91,7 @@ export function creerBarbie(gltf, plateformes = []) {
   }
   allerA(0); // pose de départ : allongée, pas de sang
   poserSurLaPeau();
+  objet.position.y += PLACEMENT.y ?? 0;
 
   // ------------------------------------------------------------ pose sur la peau
   /**
