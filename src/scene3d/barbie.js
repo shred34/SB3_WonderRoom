@@ -9,14 +9,18 @@
 import * as THREE from "three";
 import { creerSol } from "./sol.js";
 
-// Placement sur la plateforme (valeurs Blender : x, y, rotation Z en degrés), et taille.
-// Réglé pour plateforme_peau_v2 : derrière à droite, à côté de la chaussure.
-const PLACEMENT = {
-  xBlender: -0.05, // décalée pour que la rotation de 180° la garde au même endroit
-  yBlender: -0.95,
-  rotationZ: 330, // tournée de 180° : la tête vers le nez
+// Placement sur la plateforme (repère Three.js). Réglé pour plateforme_peau_v2 :
+// derrière à droite, à côté de la chaussure, la tête vers le nez.
+// (anciennes valeurs Blender : x -0.05, y -0.95, rotation Z 330°)
+export const PLACEMENT = {
+  x: -0.05,
+  z: 0.95,
+  rotationY: THREE.MathUtils.degToRad(330), // radians, autour de la verticale
   echelle: 1.2,
+  fondu: 1.8, // durée (s) du fondu du sang au redémarrage
 };
+
+const CLIPS = ["barbie_stab", "barbie"];
 
 /**
  * @param {import('three/addons/loaders/GLTFLoader.js').GLTF} gltf  barbie.glb
