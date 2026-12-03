@@ -1,22 +1,50 @@
-// Barbie : allongée au repos ; chaque clic sur le bouton orange la relance depuis le début
-// (tentative ratée, appui sur la jambe robot, relevé, fourchette plantée).
-// Le sang de la fois précédente s'efface en fondu pendant qu'elle repart.
+// Barbie : allongée au repos.
+//   bouton orange activé    -> elle se retourne en s'appuyant sur sa jambe robot et plante la fourchette
+//   bouton orange désactivé -> retour : elle arrache la fourchette, se remet sur le dos, le sang s'efface en fondu
+// Activée, elle reste plantée jusqu'à ce qu'on désactive (un signal répété ne la relance pas).
+// Un clic en plein mouvement enchaîne sur l'autre sens avec un court fondu (pas de saut).
 //
 // Le contact au sol est déjà dans l'animation (fusil, dents de la fourchette, sang) :
 // le niveau y = 0 du modèle est le sol. On ne recolle donc pas la Barbie à chaque image
 // (sol.js la soulèverait quand les dents s'enfoncent) : on pose ce niveau 0 sur la peau
 // une seule fois, au chargement.
 import * as THREE from "three";
-import { creerSol } from "./sol.js";
 
-// Placement sur la plateforme (valeurs Blender : x, y, rotation Z en degrés), et taille.
-// Réglé pour plateforme_peau_v2 : derrière à droite, à côté de la chaussure.
-const PLACEMENT = {
-  xBlender: -0.05, // décalée pour que la rotation de 180° la garde au même endroit
-  yBlender: -0.95,
-  rotationZ: 330, // tournée de 180° : la tête vers le nez
-  echelle: 1.2,
+// Position sur la plateforme (unités Three.js, repère du monde). À ajuster à l'œil.
+export const PLACEMENT = {
+  x: 1.9,
+  z: 0.2,
+
+  rotationY: 1.2, // radians, autour de la verticale
+  echelle: 1.3,
+  fondu: 3, // durée (s) du fondu du sang au redémarrage
 };
+
+// Aspect du sang, appliqué par finaliserMateriaux() APRÈS polirMateriaux() de Scene3D.
+// Sang épais : presque noir au centre, rouge vif sur les bords fins (couleurs de sommets),
+// reflets nets mais sans vernis, pour qu'il ne paraisse pas rose et laiteux.
+export const SANG = {
+  teinte: 0x8a8a8a, // multiplie les couleurs de sommets (plus sombre = sang plus épais)
+  roughness: 0.03,
+  clearcoat: 0, // un vernis par-dessus voile le sang de blanc sous la lumière de la scène
+  clearcoatRoughness: 0.02,
+  envMapIntensity: 0.5,
+  specularIntensity: 0.9,
+  ior: 1.36,
+};
+
+const CLIPS = ["barbie_stab", "barbie"];
+
+// Le clip contient les deux sens à la suite (images Blender, 24 i/s) :
+// aller 1 -> 336, retour 337 -> 396 (la fin du retour = la pose de départ).
+export const SEGMENTS = {
+  finAller: 336 / 24,
+  impact: 280 / 24, // avant l'impact, désactiver la ramène simplement à la pose de repos
+  debutRetour: 337 / 24,
+  finRetour: 396 / 24,
+};
+const FONDU_ENCHAINE = 0.35; // s, quand on change de sens en plein mouvement
+const FONDU_REPOS = 0.6; // s, retour direct à la pose de repos (désactivé avant l'impact)
 
 /**
  * @param {import('three/addons/loaders/GLTFLoader.js').GLTF} gltf  barbie.glb
@@ -34,9 +62,13 @@ export function creerBarbie(gltf, plateformes = []) {
   const clip =
     gltf.animations.find((a) => CLIPS.includes(a.name)) ?? gltf.animations[0];
   const mixer = new THREE.AnimationMixer(modele);
-  const action = mixer.clipAction(clip);
-  action.setLoop(THREE.LoopOnce, 1);
-  action.clampWhenFinished = true;
+  // deux actions sur le même clip (une par sens) pour pouvoir les fondre l'une dans l'autre
+  const aller = mixer.clipAction(clip);
+  const retour = mixer.clipAction(clip.clone());
+  for (const a of [aller, retour]) {
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+  }
 
   const sang = [];
   let rougeur = null;
@@ -47,18 +79,18 @@ export function creerBarbie(gltf, plateformes = []) {
     if (o.name === "Redness") rougeur = o;
   });
 
-  // pose de départ (allongée, pas de sang) sans lancer l'animation
+  // fige la Barbie à l'instant t du clip (sans lancer l'animation)
   function allerA(t) {
-    action.enabled = true;
-    action.paused = false;
-    action.play();
-    action.time = t;
+    retour.stop();
+    aller.reset();
+    aller.setEffectiveWeight(1);
+    aller.play();
+    aller.time = t;
     mixer.update(0);
-    action.paused = true;
+    aller.paused = true;
   }
-  allerA(0);
+  allerA(0); // pose de départ : allongée, pas de sang
   poserSurLaPeau();
-  let dejaJoue = false;
 
   // ------------------------------------------------------------ pose sur la peau
   /**
@@ -70,7 +102,7 @@ export function creerBarbie(gltf, plateformes = []) {
     if (!plateformes?.length) return;
     const v = new THREE.Vector3();
     const contacts = [];
-    const instants = [0, 0.45, 0.7, 0.86, 1].map((f) => f * clip.duration);
+    const instants = [0, 0.45, 0.7, 0.86, 1].map((f) => f * SEGMENTS.finAller);
     for (const t of instants) {
       allerA(t);
       objet.updateMatrixWorld(true);
@@ -141,22 +173,99 @@ export function creerBarbie(gltf, plateformes = []) {
     }
   }
 
-  function lancer() {
-    if (dejaJoue) figerLeSang();
-    dejaJoue = true;
-    action.reset();
-    action.paused = false;
-    action.play();
+  // ------------------------------------------------------------ les deux sens
+  const actif = (a) => a.isScheduled() && a.getEffectiveWeight() > 0;
+  /** lance « nouvelle » à l'instant t, en fondu depuis « ancienne » si elle est visible */
+  function demarrer(nouvelle, t, ancienne, duree, figee = false) {
+    const fondre = duree > 0 && actif(ancienne);
+    nouvelle.reset();
+    nouvelle.setEffectiveWeight(1);
+    nouvelle.play();
+    nouvelle.time = t;
+    nouvelle.paused = figee;
+    if (fondre) nouvelle.crossFadeFrom(ancienne, duree, false);
+    else ancienne.stop();
+  }
+
+  // état demandé : un signal répété (ex. écho Firebase) ne relance rien.
+  // Activée, elle joue l'aller puis RESTE plantée ; seul « desactiver » la fait repartir.
+  let active = false;
+
+  function activer() {
+    if (active) return;
+    active = true;
+    demarrer(aller, 0, retour, FONDU_ENCHAINE);
+  }
+
+  function desactiver() {
+    if (!active) return;
+    active = false;
+    figerLeSang(); // le sang visible s'efface en fondu (rien s'il n'y en a pas)
+    const tempsAller = actif(aller) ? aller.time : SEGMENTS.finAller;
+    if (tempsAller < SEGMENTS.impact)
+      // pas encore plantée : on la ramène en douceur à la pose de repos
+      demarrer(retour, SEGMENTS.finRetour, aller, FONDU_REPOS, true);
+    else {
+      // déjà plantée : la fin de l'aller est la première pose du retour, pas besoin de fondu
+      const auBout = tempsAller >= SEGMENTS.finAller - 1e-3;
+      demarrer(
+        retour,
+        SEGMENTS.debutRetour,
+        aller,
+        auBout ? 0 : FONDU_ENCHAINE,
+      );
+    }
+  }
+
+  /** À appeler après polirMateriaux() (comme sparadrap.finaliserMateriaux()). */
+  function finaliserMateriaux() {
+    const reglages = SANG;
+    const faites = new Map();
+    for (const m of sang) {
+      if (!faites.has(m.material)) {
+        const p = m.material.isMeshPhysicalMaterial
+          ? m.material
+          : new THREE.MeshPhysicalMaterial().copy(m.material);
+        p.vertexColors = true;
+        p.color.set(reglages.teinte);
+        p.metalness = 0;
+        for (const k of [
+          "roughness",
+          "clearcoat",
+          "clearcoatRoughness",
+          "envMapIntensity",
+          "specularIntensity",
+          "ior",
+        ])
+          p[k] = reglages[k];
+        p.needsUpdate = true;
+        faites.set(m.material, p);
+      }
+      m.material = faites.get(m.material);
+      m.castShadow = false; // flaque plate : son ombre salirait la peau
+      m.receiveShadow = true;
+    }
   }
 
   return {
     objet,
-    // chaque clic relance la Barbie (le bouton alterne activer / desactiver)
-    activer: lancer,
-    desactiver: lancer,
-    rejouer: lancer,
+    finaliserMateriaux,
+    activer,
+    desactiver,
+    /** pour les outils (viewer, analyse) : fige la Barbie à l'instant t du clip */
+    voir: allerA,
+    get temps() {
+      return actif(retour) ? retour.time : aller.time;
+    },
+    duree: clip.duration,
     update(dt) {
       mixer.update(dt);
+      // l'aller s'arrête à sa dernière image (le clip continue avec le retour)
+      if (aller.enabled && !aller.paused && aller.time >= SEGMENTS.finAller) {
+        aller.time = SEGMENTS.finAller;
+        aller.paused = true;
+        mixer.update(0);
+      }
       for (const f of fondus) {
         f.t += dt / PLACEMENT.fondu;
         f.mesh.material.opacity = 1 - adoucir(Math.min(f.t, 1));

@@ -6,20 +6,24 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerCrasseChaussure } from "./crasse.js";
-import { creerBoutons } from "./boutons.js";
+import { creerBoutons, nomBoutonDepuisModele } from "./boutons.js";
 import { creerNez } from "./nez.js";
 import { creerBarbie } from "./barbie.js";
 import { creerBouche, REGLAGES_BOUCHE } from "./bouche.js";
 import { DEPLACEMENTS } from "./deplacements.js";
 import { creerOeil } from "./oeil.js";
-import { creerSparadrap, PLACEMENT as PLACEMENT_SPARADRAP } from "./sparadrap.js";
+import { creerCrachatEcran } from "./crachatEcran.js";
+import {
+  creerSparadrap,
+  PLACEMENT as PLACEMENT_SPARADRAP,
+} from "./sparadrap.js";
 
 // nez_scene.glb : nez (scan "Nose" par tracyn198, Sketchfab, CC-BY 4.0), souflet,
 // morve, poils — exporté de Blender par creer_nez.py / refaire_morve.py
-// barbie.glb : la Barbie et son animation (posée sur la plateforme par sol.js)
+// barbie.glb : la Barbie et son animation (contact au sol inclus ; posée une fois sur la peau par barbie.js)
 // bouche_crachat.glb : bouche d'ado + appareil dentaire, clip "crachat" (incrustée par bouche.js)
 // oeil_scene.glb : l'œil (creer_oeil.py), déjà placé sur la plateforme ; le laser est en code (oeil.js)
-// sparadrap_mouche.glb : sparadrap rose + mouche, clips Ouverture / Vol_Boucle / Fermeture
+// sparadrap_mouche.glb: pink bandage + fly, clips Ouverture / Vol_Boucle / Fermeture
 //   (posé sur la peau par sparadrap.js, réglages dans PLACEMENT)
 const MODELES = [
   "/plateforme_web.glb",
@@ -59,26 +63,37 @@ function cameraDepuisBlender(camera) {
 // poils de la plateforme visibles ou non (ceux du nez sont toujours là)
 const POILS_PLATEFORME = false;
 
+// Pink board below the platform (scene background)
+const PLANCHE = {
+  centre: "#fde2ee", // gradient from very light pink below the platform…
+  bord: "#e9579b", // … to a deeper pink toward the edge
+  luminosite: 0.45, // compense l'éclairage de la scène (plus haut = plus clair)
+  hauteur: -0.44, // dessus de la planche = dessous de la plateforme (recalé au chargement)
+  epaisseur: 0.3,
+  bordAvant: 1.5, // bord avant hors de l'image : la planche remplit tout le fond
+};
+
 // de combien la chaussure (+ chewing-gum + crasse) est poussée vers le coin (0 = place d'origine)
 const DEPLACEMENT_CHAUSSURE = 0.35;
 
 // quel bouton correspond à quelle animation
 // marche / arrêt : le bouton reste enfoncé tant que l'animation est active
-// barbie : 1er clic = elle se retourne et plante son canon, 2e clic = retour à l'envers
+// barbie : activé = elle se retourne et plante la fourchette, et reste plantée ;
+//          désactivé = retour à la pose de départ (le sang s'efface)
 const BOUTON_DE = {
-  chaussure: "rose",
-  nez: "jaune",
+  chaussure: "pink",
+  nez: "green",
   barbie: "orange",
-  bouche: "rouge",
-  oeil: "bleu",
-  sparadrap: "noir", // (App.js : le bouton noir pilote le sparadrap)
+  bouche: "red",
+  oeil: "blue",
+  sparadrap: "black", // (App.js: the black button controls the sparadrap)
 };
 
 export default class Scene3D {
   /** @param {HTMLElement} container élément (avec une taille CSS) où dessiner */
   constructor(container) {
     this.container = container;
-    this.onBoutonClique = null; // (nom) => {} : rose, noir, orange, jaune, rouge, bleu
+    this.onBoutonClique = null; // (name) => {}: pink, black, orange, green, red, blue
     this.animations = {}; // nom -> contrôleur (activer / desactiver)
     this.voulu = {
       chaussure: false,
@@ -112,6 +127,8 @@ export default class Scene3D {
     cameraDepuisBlender(this.camera);
 
     this.creerLumieres();
+    // la planche tout de suite : visible dès la 1re image, avant le chargement des modèles
+    this.creerPlanche();
 
     this.observateur = new ResizeObserver(() => this.redimensionner());
     this.observateur.observe(container);
@@ -180,7 +197,8 @@ export default class Scene3D {
     key.position.set(3, 6, 3);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.radius = 5;
+    key.shadow.radius = 14; // ombres floues (diffuses)
+    key.shadow.intensity = 0.55; // and lighter (1 = black)
     key.shadow.bias = -0.0003;
     key.shadow.normalBias = 0.02;
     Object.assign(key.shadow.camera, {
@@ -207,7 +225,7 @@ export default class Scene3D {
   /** Rend les matières glossy + active les ombres. */
   polirMateriaux() {
     this.scene.traverse((o) => {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.name === "planche") return; // la planche garde sa matière mate
       o.castShadow = true;
       o.receiveShadow = true;
       const liste = [o.material].flat();
@@ -258,7 +276,10 @@ export default class Scene3D {
     this.placerChaussure(chaussure, plateforme);
     // décalages à plat réglés dans deplacements.js (0 = ne bouge pas)
     const peauSol = plateforme.scene.getObjectByName("WEB_plateforme");
-    this.tournerAutourDuCentre(chaussure.scene, DEPLACEMENTS.chaussure.rotation);
+    this.tournerAutourDuCentre(
+      chaussure.scene,
+      DEPLACEMENTS.chaussure.rotation,
+    );
     this.deplacerSurPeau(chaussure.scene, DEPLACEMENTS.chaussure, peauSol);
     this.tournerAutourDuCentre(nez.scene, DEPLACEMENTS.nez.rotation);
     this.deplacerSurPeau(nez.scene, DEPLACEMENTS.nez, peauSol);
@@ -275,44 +296,77 @@ export default class Scene3D {
       ...REGLAGES_BOUCHE,
       positionBlender: [bx + db.x, by - db.z], // Blender : y = -z
       // la bouche tourne déjà autour de son centre
-      rotationDeg: REGLAGES_BOUCHE.rotationDeg + (DEPLACEMENTS.bouche.rotation || 0),
+      rotationDeg:
+        REGLAGES_BOUCHE.rotationDeg + (DEPLACEMENTS.bouche.rotation || 0),
     });
     // la Barbie se pose sur la peau de la plateforme de la scène (pas sur les poils)
     const peau = plateforme.scene.getObjectByName("WEB_plateforme");
     this.animations.barbie = creerBarbie(barbie, [peau]);
-    const dbar = this.versSol(DEPLACEMENTS.barbie); // sa hauteur est recalée en direct (sol.js)
-    this.animations.barbie.objet.position.x += dbar.x;
-    this.animations.barbie.objet.position.z += dbar.z;
-    this.tournerAutourDuCentre(this.animations.barbie.objet, DEPLACEMENTS.barbie.rotation);
+    // déplacée à plat et recalée sur la peau (sa hauteur n'est plus recalée en direct :
+    // le contact au sol est dans l'animation, les dents de la fourchette s'enfoncent exprès)
+    this.deplacerSurPeau(this.animations.barbie.objet, DEPLACEMENTS.barbie, peau);
+    this.tournerAutourDuCentre(
+      this.animations.barbie.objet,
+      DEPLACEMENTS.barbie.rotation,
+    );
     this.scene.add(this.animations.barbie.objet);
     // sparadrap + mouche : posé sur la peau (position / taille : PLACEMENT dans sparadrap.js)
     const dsp = this.versSol(DEPLACEMENTS.sparadrap);
     this.animations.sparadrap = creerSparadrap(sparadrap, {
       peau,
-      placement: { x: PLACEMENT_SPARADRAP.x + dsp.x, z: PLACEMENT_SPARADRAP.z + dsp.z },
+      placement: {
+        x: PLACEMENT_SPARADRAP.x + dsp.x,
+        z: PLACEMENT_SPARADRAP.z + dsp.z,
+      },
     });
-    this.tournerAutourDuCentre(this.animations.sparadrap.objet, DEPLACEMENTS.sparadrap.rotation);
+    this.tournerAutourDuCentre(
+      this.animations.sparadrap.objet,
+      DEPLACEMENTS.sparadrap.rotation,
+    );
     // posé juste au-dessus de la peau : aucun bout ne traverse
-    this.poserAuDessusDeLaPeau(this.animations.sparadrap.objet, peau, (o) => o.name.startsWith("Sparadrap"));
+    this.poserAuDessusDeLaPeau(this.animations.sparadrap.objet, peau, (o) =>
+      o.name.startsWith("Sparadrap"),
+    );
     // boutons : petits déplacements à plat, ils gardent leur inclinaison
     boutons.scene.traverse((o) => {
       if (o.isMesh && o.name.startsWith("bouton_"))
-        this.deplacerSurPeau(o, DEPLACEMENTS.boutons[o.name.slice(7)], peau);
+        this.deplacerSurPeau(
+          o,
+          DEPLACEMENTS.boutons[nomBoutonDepuisModele(o.name.slice(7))],
+          peau,
+        );
     });
     this.boutons = creerBoutons(
       boutons,
       this.camera,
       this.rendu.domElement,
-      (nom) => this.onBoutonClique?.(nom),
+      (nom, position) => this.onBoutonClique?.(nom, position),
     );
 
     this.polirMateriaux();
+    // la planche (créée au démarrage) : son dessus exactement sous la plateforme
+    // crachat puissant : part des lèvres de la bouche et s'écrase sur l'écran ;
+    // On the second press of the red button, the slime slides off the screen.
+    this.crachatEcran = creerCrachatEcran(this.scene, this.camera, this.rendu);
+    const animBouche = this.animations.bouche;
+    animBouche.surCrachat = (origine) => this.crachatEcran.lancer(origine);
+    const desactiverBouche = animBouche.desactiver;
+    animBouche.desactiver = () => {
+      desactiverBouche();
+      this.crachatEcran.glisser();
+    };
+    const dessousPlateforme = new THREE.Box3().setFromObject(plateforme.scene)
+      .min.y;
+    if (this.planche)
+      this.planche.position.y = dessousPlateforme - PLANCHE.epaisseur / 2;
     // poils de la plateforme masqués pour l'instant (on les replacera mieux plus tard) ;
     // ceux du nez restent. Pour les remettre : passer POILS_PLATEFORME à true.
     const poilsPlateforme = plateforme.scene.getObjectByName("WEB_poils");
     if (poilsPlateforme) poilsPlateforme.visible = POILS_PLATEFORME;
     // le tissu du sparadrap reste mat (le clearcoat effaçait les cœurs)
     this.animations.sparadrap.finaliserMateriaux();
+    // le sang de la Barbie : reflets nets mais sans vernis (sinon il devient rose laiteux)
+    this.animations.barbie.finaliserMateriaux();
     // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
     const crasse = creerCrasseChaussure(chaussure, peau, this.camera);
     if (crasse) this.scene.add(crasse);
@@ -326,7 +380,8 @@ export default class Scene3D {
     const boiteSparadrap = new THREE.Box3();
     this.animations.sparadrap.objet.updateMatrixWorld(true);
     this.animations.sparadrap.objet.traverse((o) => {
-      if (o.isMesh && o.name.startsWith("Sparadrap")) boiteSparadrap.expandByObject(o);
+      if (o.isMesh && o.name.startsWith("Sparadrap"))
+        boiteSparadrap.expandByObject(o);
     });
     // le laser suit un tracé fixe qui évite boutons, nez, chaussure, bouche, Barbie et sparadrap
     this.animations.oeil = creerOeil(oeil, {
@@ -345,11 +400,11 @@ export default class Scene3D {
     this.animations.oeil.prechauffer(this.rendu, this.camera);
     // objets de la scène, par élément (pour l'outil d'analyse du placement : analyse.js)
     this.objets = {
-      "chaussure": [chaussure.scene, crasse].filter(Boolean),
-      "nez": [nez.scene],
-      "bouche": [bouche.scene],
-      "barbie": [this.animations.barbie.objet],
-      "sparadrap": [this.animations.sparadrap.objet],
+      chaussure: [chaussure.scene, crasse].filter(Boolean),
+      nez: [nez.scene],
+      bouche: [bouche.scene],
+      barbie: [this.animations.barbie.objet],
+      sparadrap: [this.animations.sparadrap.objet],
       "oeil + laser": [oeil.scene, this.animations.oeil.laser.objet],
     };
     for (const m of meshesBoutons) this.objets[m.name.replace("_", " ")] = [m];
@@ -364,14 +419,73 @@ export default class Scene3D {
   }
 
   /**
+   * Large pink plastic board below the platform. It fills the entire background
+   * l'image (ses bords sont hors champ).
+   */
+  creerPlanche() {
+    const dessus = PLANCHE.hauteur; // recalé sous la plateforme une fois chargée
+    // ce que voit la caméra sur le plan du dessus : on y cale la planche
+    const plan = new THREE.Plane(new THREE.Vector3(0, 1, 0), -dessus);
+    const rayon = new THREE.Raycaster();
+    const surPlan = (x, y) => {
+      rayon.setFromCamera(new THREE.Vector2(x, y), this.camera);
+      return rayon.ray.intersectPlane(plan, new THREE.Vector3());
+    };
+    this.camera.updateMatrixWorld(true);
+    const avant = surPlan(0, 1 - 2 * PLANCHE.bordAvant); // bord avant dans l'image
+    const fond = surPlan(0, 1.6); // bien au-delà du haut de l'image
+    const gauche = surPlan(-1.6, 0),
+      droite = surPlan(1.6, 0);
+    if (!avant || !fond || !gauche || !droite) return;
+    // repère de la planche : axe « profondeur » = de l'avant vers le fond, au sol
+    const profondeur = new THREE.Vector3().subVectors(fond, avant).setY(0);
+    const longueur = profondeur.length();
+    profondeur.normalize();
+    const largeur = gauche.distanceTo(droite) * 1.4;
+    const geo = new THREE.BoxGeometry(largeur, PLANCHE.epaisseur, longueur);
+    // matière douce et mate, comme une moquette de bureau à poils ras : reflet
+    // « tissu » (sheen) et grain très fin (on devine la matière sans voir de détail)
+    const mat = new THREE.MeshPhysicalMaterial({
+      map: textureDegrade(),
+      color: new THREE.Color(
+        PLANCHE.luminosite,
+        PLANCHE.luminosite,
+        PLANCHE.luminosite,
+      ),
+      roughness: 0.95,
+      metalness: 0,
+      sheen: 0.6,
+      sheenColor: new THREE.Color("#ffe3ef"),
+      sheenRoughness: 0.8,
+      bumpMap: textureGrain(largeur, longueur),
+      bumpScale: 0.4,
+      toneMapped: false, // preserves the pink (scene rendering desaturates colors)
+    });
+    const planche = new THREE.Mesh(geo, mat);
+    planche.name = "planche";
+    planche.receiveShadow = true;
+    const centre = avant.clone().addScaledVector(profondeur, longueur / 2);
+    planche.position.set(centre.x, dessus - PLANCHE.epaisseur / 2, centre.z);
+    planche.rotation.y = Math.atan2(profondeur.x, profondeur.z);
+    this.scene.add(planche);
+    this.planche = planche;
+  }
+
+  /**
    * Décalage { x, y } de deplacements.js -> vecteur au sol en coordonnées de la scène :
    * x vers la droite de l'écran, y vers le fond (le haut de l'écran).
    */
   versSol(d = {}) {
-    const droite = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
-    const fond = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    droite.y = 0; droite.normalize();
-    fond.y = 0; fond.normalize();
+    const droite = new THREE.Vector3(1, 0, 0).applyQuaternion(
+      this.camera.quaternion,
+    );
+    const fond = new THREE.Vector3(0, 1, 0).applyQuaternion(
+      this.camera.quaternion,
+    );
+    droite.y = 0;
+    droite.normalize();
+    fond.y = 0;
+    fond.normalize();
     return droite.multiplyScalar(d.x || 0).addScaledVector(fond, d.y || 0);
   }
 
@@ -382,8 +496,13 @@ export default class Scene3D {
   tournerAutourDuCentre(objet, degres) {
     if (!objet || !degres) return;
     objet.updateMatrixWorld(true);
-    const c = new THREE.Box3().setFromObject(objet).getCenter(new THREE.Vector3());
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(degres));
+    const c = new THREE.Box3()
+      .setFromObject(objet)
+      .getCenter(new THREE.Vector3());
+    const q = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      THREE.MathUtils.degToRad(degres),
+    );
     // l'objet est à la racine de la scène : sa position est en coordonnées monde
     const p = objet.position.clone().sub(c).applyQuaternion(q).add(c);
     objet.position.set(p.x, objet.position.y, p.z);
@@ -399,15 +518,27 @@ export default class Scene3D {
     if (!objet || !peau) return;
     objet.updateMatrixWorld(true);
     const b = new THREE.Box3();
-    objet.traverse((m) => { if (m.isMesh && filtre(m)) b.expandByObject(m); });
+    objet.traverse((m) => {
+      if (m.isMesh && filtre(m)) b.expandByObject(m);
+    });
     if (b.isEmpty()) return;
-    const rayon = new THREE.Raycaster(), bas = new THREE.Vector3(0, -1, 0), o = new THREE.Vector3();
+    const rayon = new THREE.Raycaster(),
+      bas = new THREE.Vector3(0, -1, 0),
+      o = new THREE.Vector3();
     let plusHaut = -Infinity;
-    for (const fx of [0.1, 0.5, 0.9]) for (const fz of [0.1, 0.5, 0.9]) {
-      rayon.set(o.set(b.min.x + (b.max.x - b.min.x) * fx, 50, b.min.z + (b.max.z - b.min.z) * fz), bas);
-      const t = rayon.intersectObject(peau, false)[0];
-      if (t) plusHaut = Math.max(plusHaut, t.point.y);
-    }
+    for (const fx of [0.1, 0.5, 0.9])
+      for (const fz of [0.1, 0.5, 0.9]) {
+        rayon.set(
+          o.set(
+            b.min.x + (b.max.x - b.min.x) * fx,
+            50,
+            b.min.z + (b.max.z - b.min.z) * fz,
+          ),
+          bas,
+        );
+        const t = rayon.intersectObject(peau, false)[0];
+        if (t) plusHaut = Math.max(plusHaut, t.point.y);
+      }
     if (plusHaut > -Infinity) objet.position.y += plusHaut + ecart - b.min.y;
     objet.updateMatrixWorld(true);
   }
@@ -422,11 +553,15 @@ export default class Scene3D {
       return rayon.intersectObject(peau, false)[0]?.point.y;
     };
     objet.updateMatrixWorld(true);
-    const c = new THREE.Box3().setFromObject(objet).getCenter(new THREE.Vector3());
-    const avant = hauteur(c.x, c.z), apres = hauteur(c.x + v.x, c.z + v.z);
+    const c = new THREE.Box3()
+      .setFromObject(objet)
+      .getCenter(new THREE.Vector3());
+    const avant = hauteur(c.x, c.z),
+      apres = hauteur(c.x + v.x, c.z + v.z);
     objet.position.x += v.x;
     objet.position.z += v.z;
-    if (avant !== undefined && apres !== undefined) objet.position.y += apres - avant;
+    if (avant !== undefined && apres !== undefined)
+      objet.position.y += apres - avant;
     objet.updateMatrixWorld(true);
   }
 
@@ -447,7 +582,11 @@ export default class Scene3D {
       0,
       centre.z - bord.min.z < bord.max.z - centre.z ? bord.min.z : bord.max.z,
     );
-    const dir = new THREE.Vector3(coin.x - centre.x, 0, coin.z - centre.z).normalize();
+    const dir = new THREE.Vector3(
+      coin.x - centre.x,
+      0,
+      coin.z - centre.z,
+    ).normalize();
     // hauteur de la peau avant / après : la chaussure reste posée dessus
     const rayon = new THREE.Raycaster();
     const hauteur = (x, z) => {
@@ -455,17 +594,19 @@ export default class Scene3D {
       return rayon.intersectObject(peau, false)[0]?.point.y;
     };
     const avant = hauteur(centre.x, centre.z);
-    const nx = centre.x + dir.x * DEPLACEMENT_CHAUSSURE, nz = centre.z + dir.z * DEPLACEMENT_CHAUSSURE;
+    const nx = centre.x + dir.x * DEPLACEMENT_CHAUSSURE,
+      nz = centre.z + dir.z * DEPLACEMENT_CHAUSSURE;
     const apres = hauteur(nx, nz);
     chaussure.scene.position.x += dir.x * DEPLACEMENT_CHAUSSURE;
     chaussure.scene.position.z += dir.z * DEPLACEMENT_CHAUSSURE;
-    if (avant !== undefined && apres !== undefined) chaussure.scene.position.y += apres - avant;
+    if (avant !== undefined && apres !== undefined)
+      chaussure.scene.position.y += apres - avant;
     chaussure.scene.updateMatrixWorld(true);
   }
 
   /**
    * Le nez prend la peau de la plateforme (même texture, ses UV sont projetées
-   * sur la plateforme dans Blender) x ses couleurs (rougeurs), et les poils de
+   * sur la plateforme dans Blender) x ses couleurs (redness), et les poils de
    * la plateforme qui passeraient à travers le nez sont retirés.
    */
   preparerNez(nez, plateforme) {
@@ -556,7 +697,9 @@ export default class Scene3D {
     const dt = Math.min(this.horloge.getDelta(), 0.1);
     for (const anim of Object.values(this.animations)) anim.update(dt);
     this.boutons?.update(dt);
+    this.crachatEcran?.update(dt);
     this.rendu.render(this.scene, this.camera);
+    this.crachatEcran?.dessiner(this.rendu); // la glaire, par-dessus l'image
   }
 
   redimensionner() {
@@ -586,4 +729,39 @@ export default class Scene3D {
       }
     });
   }
+}
+
+/** Soft radial gradient: very light pink in the center -> pink at the edge */
+function textureDegrade() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const g = c.getContext("2d");
+  const d = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  d.addColorStop(0, PLANCHE.centre);
+  d.addColorStop(0.2, PLANCHE.centre);
+  d.addColorStop(1, PLANCHE.bord);
+  g.fillStyle = d;
+  g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** grain très fin (relief) répété sur la planche : l'aspect « moquette rase » */
+function textureGrain(largeur, longueur) {
+  const T = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = T;
+  const g = c.getContext("2d");
+  const img = g.createImageData(T, T);
+  for (let i = 0; i < T * T; i++) {
+    const v = 110 + Math.random() * 40;
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(largeur / 0.6, longueur / 0.6); // un motif tous les 60 cm : grain de ~2 mm
+  return t;
 }

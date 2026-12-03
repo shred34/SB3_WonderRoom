@@ -27,6 +27,9 @@ export const REGLAGES_BOUCHE = {
 const TROU = { rx: 0.9, ry: 0.68 }; // découpe dans le dessus de la plateforme
 const EMPREINTE = { rx: 1.36, ry: 1.2 }; // poils de la plateforme retirés
 const FRAME_FLAQUE = 70; // image où la flaque est posée au sol
+const FRAME_RESIDU = 74; // l'animation s'arrête ici : la flaque (résidu) reste au sol
+const COULEUR_SALIVE = "#cfdc44"; // yellow-green saliva residue
+const COULEUR_DENTS = "#e9e2d4"; // slightly off-white (not yellow)
 const FPS = 24;
 
 // contour extérieur du patch (même formule que dans Blender)
@@ -282,22 +285,78 @@ export function creerBouche(gltf, plateforme, reglages = REGLAGES_BOUCHE) {
     action.stop();
   }
 
-  return {
-    objet: racine,
-    /** joue le crachat en boucle */
-    activer() {
-      action.setLoop(THREE.LoopRepeat, Infinity);
-      if (!action.isRunning()) {
-        action.reset();
-        action.play();
+  // ---- 5. salive jaunâtre ------------------------------------------------------
+  racine.traverse((o) => {
+    if (o.isMesh && o.material?.name === "Salive") o.material.color.set(COULEUR_SALIVE);
+    if (o.isMesh && o.material?.name === "Dents") o.material.color.set(COULEUR_DENTS);
+  });
+
+  // ---- 6. moment et endroit où le glaviot sort (départ du crachat puissant) ----
+  // lu dans l'animation : suit la bouche si on la déplace
+  const glaviot = racine.getObjectByName("Crachat_glaviot");
+  let tempsSortie = 20 / FPS;
+  const sortieLocale = new THREE.Vector3(0, 0.3, 0);
+  if (glaviot && clip) {
+    // le glaviot attend dans la bouche : la sortie = la 1re image où il s'éloigne
+    // nettement de sa position de départ
+    const debut = new THREE.Vector3(), pos = new THREE.Vector3(), avant = new THREE.Vector3();
+    action.play();
+    action.time = 0;
+    melangeur.update(0);
+    racine.updateMatrixWorld(true);
+    glaviot.getWorldPosition(debut);
+    avant.copy(debut);
+    for (let f = 1; f <= Math.round(clip.duration * FPS); f++) {
+      action.time = f / FPS;
+      melangeur.update(0);
+      racine.updateMatrixWorld(true);
+      glaviot.getWorldPosition(pos);
+      if (pos.distanceTo(debut) > 0.08 * s) {
+        tempsSortie = f / FPS;
+        racine.worldToLocal(sortieLocale.copy(avant)); // dernier point encore aux lèvres
+        break;
       }
-    },
-    /** termine le crachat en cours puis s'arrête bouche au repos */
-    desactiver() {
+      avant.copy(pos);
+    }
+    action.time = 0;
+    melangeur.update(0);
+    action.stop();
+  }
+
+  let etat = "repos"; // repos | crache | residu | fin
+  let tempsAvant = 0;
+  const controleur = {
+    objet: racine,
+    /** appelé quand le glaviot sort : (point de départ, en coordonnées monde) => {} */
+    surCrachat: null,
+    /** crache une fois ; la flaque (résidu) reste au sol */
+    activer() {
+      if (etat === "crache" || etat === "residu") return;
       action.setLoop(THREE.LoopOnce, 1);
+      action.reset();
+      action.paused = false;
+      action.play();
+      etat = "crache";
+      tempsAvant = 0;
+    },
+    /** termine l'animation : la flaque disparaît, la bouche revient au repos */
+    desactiver() {
+      if (etat === "crache" || etat === "residu") {
+        etat = "fin";
+        action.paused = false;
+      }
     },
     update(dt) {
       melangeur.update(dt * reglages.vitesse);
+      const t = action.time;
+      if (etat !== "repos" && tempsAvant < tempsSortie && t >= tempsSortie)
+        controleur.surCrachat?.(racine.localToWorld(sortieLocale.clone()));
+      if (etat === "crache" && t >= FRAME_RESIDU / FPS) {
+        action.paused = true;
+        etat = "residu";
+      }
+      tempsAvant = t;
     },
   };
+  return controleur;
 }

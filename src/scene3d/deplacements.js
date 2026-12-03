@@ -22,11 +22,11 @@ export const DEPLACEMENTS = {
   sparadrap: { x: -0.1, y: 0.3, rotation: -20 },
 
   boutons: {
-    rose: { x: 0.1, y: 0.4 },
-    noir: { x: 0, y: 0.2 },
+    pink: { x: 0.1, y: 0.4 },
+    black: { x: 0, y: 0.2 },
     orange: { x: 0, y: 0.2 },
-    jaune: { x: 0, y: -0.3 },
-    rouge: { x: 0, y: 0 },
-    bleu: { x: 0, y: 0 },
+    green: { x: 0, y: -0.3 },
+    red: { x: 0, y: 0 },
+    blue: { x: 0, y: 0 },
   },
 };

@@ -15,25 +15,25 @@ export default class App {
     console.log("Application initialisée");
 
     // identifiant de cet écran (pour savoir qui a envoyé un signal)
-    FirebaseConfig.sourceUID =
-      "ecran-" + Math.random().toString(36).slice(2, 8);
+    const urlSearchParams = new URLSearchParams(window.location.search);
+    const color = urlSearchParams.get("color") ?? "inconnu";
+    this.uid = color;
+    FirebaseConfig.sourceUID = this.uid;
+    // "ecran-" + Math.random().toString(36).slice(2, 8);
 
     const conteneur = document.getElementById("scene");
     this.scene3d = new Scene3D(conteneur);
 
     // 1. ENVOI : un clic sur un bouton 3D envoie le signal sur Firebase
-    this.scene3d.onBoutonClique = (nom) => {
+    this.scene3d.onBoutonClique = (nom, position) => {
       console.log("Bouton cliqué -> Firebase :", nom);
-      envoyerBouton(nom);
+      envoyerBouton(nom, position);
     };
 
     // 2. RÉCEPTION : chaque signal reçu déclenche l'animation
-    this.arreterEcoute = ecouterBoutons((nom, signal) => {
-      const moi = signal.source === FirebaseConfig.UID;
-      console.log(
-        `Signal reçu : ${nom} (de ${moi ? "cet écran" : signal.source})`,
-      );
-      this.appliquerBouton(nom, moi);
+    this.arreterEcoute = ecouterBoutons((signal, source) => {
+      console.log(`Signal reçu : ${signal.target} (de ${source})`);
+      this.appliquerBouton(signal, source);
     });
 
     this.scene3d.pret
@@ -45,19 +45,27 @@ export default class App {
 
   /**
    * Ce que fait chaque bouton quand son signal arrive.
-   * @param {string} nom  rose, noir, orange, jaune, rouge, bleu, vert
-   *   rose = chaussure, jaune = nez, orange = barbie, rouge = bouche (crachat), bleu = œil (laser),
-   *   vert = sparadrap (la mouche s'envole / se fait écraser)
-   * @param {boolean} moi true si le signal vient de cet écran
+   * @param {{ target: string, position: string }} signal Signal du bouton ciblé
+   * @param {string} source UID parent du signal dans Firebase
    */
-  appliquerBouton(nom, moi) {
-    if (nom === "rose") return this.scene3d.basculerAnimation("chaussure");
-    if (nom === "jaune") return this.scene3d.basculerAnimation("nez");
-    if (nom === "rouge") return this.scene3d.basculerAnimation("bouche");
-    if (nom === "bleu") return this.scene3d.basculerAnimation("oeil");
-    if (nom === "noir") return this.scene3d.basculerAnimation("sparadrap");
-    if (nom === "orange") this.scene3d.basculerAnimation("barbie");
-    if (!moi) this.scene3d.appuyerBouton(nom); // montre l'appui venu d'ailleurs
+  appliquerBouton(signal, source) {
+    if (signal?.target !== this.uid) return;
+
+    const animations = {
+      pink: "chaussure",
+      green: "nez",
+      red: "bouche",
+      blue: "oeil",
+      black: "sparadrap",
+      orange: "barbie",
+    };
+    const animation = animations[source];
+    if (!animation || !["down", "up"].includes(signal.position)) return;
+
+    const actif = signal.position === "down";
+    if (this.scene3d.estActive(animation) !== actif) {
+      this.scene3d.basculerAnimation(animation);
+    }
   }
 
   /**
