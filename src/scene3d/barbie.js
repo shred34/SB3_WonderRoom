@@ -17,7 +17,7 @@ export const PLACEMENT = {
   y: 0.1,
   rotationY: 1, // radians, autour de la verticale
   echelle: 1.2,
-  fondu: 1.8,
+  fondu: 5,
 };
 
 // Aspect du sang, appliqué par finaliserMateriaux() APRÈS polirMateriaux() de Scene3D.
