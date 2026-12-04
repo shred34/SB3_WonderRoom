@@ -13,7 +13,7 @@ import { creerBouche, REGLAGES_BOUCHE } from "./bouche.js";
 import { DEPLACEMENTS } from "./deplacements.js";
 import { creerOeil } from "./oeil.js";
 import { creerCrachatEcran } from "./crachatEcran.js";
-import { creerPoils } from "./poils.js";
+import { creerPoils, zoneDuvetLevres } from "./poils.js";
 import {
   creerSparadrap,
   PLACEMENT as PLACEMENT_SPARADRAP,
@@ -81,6 +81,27 @@ const PLANCHE = {
     taille: 3, // largeur couverte par une image, en unités de scène (plus petit = grain plus fin)
     relief: 1, // force du relief (bumpScale)
   },
+};
+
+// duvet au-dessus des lèvres (poils.js) : bande de poils fins qui suit le contour de la
+// lèvre supérieure (trouvée dans le modèle : sommets rouges de Bouche_peau)
+const DUVET_LEVRES = {
+  ecart: 0.14, // distance entre le bord de la lèvre et la rangée de duvet
+  hauteur: 0.04, // épaisseur de la rangée (petit = une seule ligne)
+  largeur: 1.05, // part du contour couverte (1 = d'un coin à l'autre, > 1 = déborde un peu)
+  milieu: 0.55, // densité au milieu (sous le nez) par rapport aux côtés
+  inclinaison: 1.15, // angle des poils des coins le long de la lèvre (radians, 0 = tous vers la lèvre)
+  nombre: 220,
+};
+
+// party horn du nez (souflet_papier) : son papier est métallique (metalness 1 dans le
+// GLB) et la scène n'a pas d'environnement -> il ne reflète rien et paraît noir.
+const LUMIERE_SOUFLET = {
+  reflets: 0.3, // force des reflets de la pièce sur le papier argenté (0 = noir comme avant)
+  couleur: "#fff2f9",
+  intensite: 0.01, // petite lampe posée juste devant le souflet
+  portee: 0.8, // au-delà, elle n'éclaire plus rien (n'abîme pas le reste de la scène)
+  decalage: [0, 0.25, 0.25], // position de la lampe par rapport au centre du souflet (x, haut, vers l'avant)
 };
 
 // de combien la chaussure (+ chewing-gum + crasse) est poussée vers le coin (0 = place d'origine)
@@ -389,8 +410,12 @@ export default class Scene3D {
     boutons.scene.traverse((o) => {
       if (o.isMesh && o.name.startsWith("bouton_")) boutonsPoils.push(o);
     });
+    // duvet juste au-dessus de la lèvre supérieure
+    const zoneDuvet = zoneDuvetLevres(bouche.scene, DUVET_LEVRES);
+    const zonesDuvet = zoneDuvet ? [zoneDuvet] : [];
     this.poils = creerPoils(peau, {
       scene: this.scene,
+      zones: zonesDuvet,
       obstacles: [
         chaussure.scene,
         this.animations.chaussure.objetMouche,
@@ -410,6 +435,8 @@ export default class Scene3D {
     );
 
     this.polirMateriaux();
+    // party horn : petite lumière + reflets (après le polissage)
+    this.eclairerSouflet(nez);
     // la planche (créée au démarrage) : son dessus exactement sous la plateforme
     // crachat puissant : part des lèvres de la bouche et s'écrase sur l'écran ;
     // On the second press of the red button, the slime slides off the screen.
@@ -772,6 +799,36 @@ export default class Scene3D {
       o.material = matiere;
     });
     if (!matiere) console.warn("Œil : matière OEIL_peau introuvable");
+  }
+
+  /**
+   * Le party horn (souflet_papier) : on lui donne la pièce à refléter (envMap,
+   * seulement à lui) et une petite lampe juste devant, qui suit le nez.
+   */
+  eclairerSouflet(nez) {
+    const papier = nez.scene.getObjectByName("souflet_papier");
+    if (!papier) return console.warn("Souflet : souflet_papier introuvable");
+    const R = LUMIERE_SOUFLET;
+    for (const m of [papier.material].flat()) {
+      m.envMap = this.environnement.texture;
+      m.envMapIntensity = R.reflets;
+      m.needsUpdate = true;
+    }
+    // la lampe : au centre du souflet (au repos), un peu au-dessus et vers la caméra
+    nez.scene.updateMatrixWorld(true);
+    const centre = new THREE.Box3()
+      .setFromObject(papier)
+      .getCenter(new THREE.Vector3());
+    const lampe = new THREE.PointLight(R.couleur, R.intensite, R.portee, 2);
+    lampe.name = "lumiere_souflet";
+    lampe.castShadow = false;
+    lampe.position.set(
+      centre.x + R.decalage[0],
+      centre.y + R.decalage[1],
+      centre.z + R.decalage[2],
+    );
+    nez.scene.worldToLocal(lampe.position); // enfant du nez : suit ses déplacements
+    nez.scene.add(lampe);
   }
 
   boucle() {
