@@ -1,7 +1,8 @@
-// Le nez (nez_scene.glb, exporté de Blender) : marche / arrêt, comme la chaussure.
-//   activer()    : sortie (le souflet se déroule, la morve coule), puis boucle
-//                  (tout reste sorti, les narines bougent) jusqu'au prochain clic
-//   desactiver() : retour (on réinspire, tout rentre), puis repos
+// Le nez (nez_scene.glb, exporté de Blender).
+//   activer()    : tant que c'est actif, le souflet fait des aller-retour toutes les 7 s :
+//                  sortie (le souflet se déroule, la morve coule), reste sorti 2 s,
+//                  retour (on réinspire, tout rentre), repos, et ça recommence
+//   desactiver() : arrête les aller-retour (s'il est sorti, il rentre tout de suite)
 // Chaque appel réagit tout de suite, même au milieu d'une animation (fondu court).
 // Au repos, les narines respirent doucement (shape key "narines").
 import * as THREE from "three";
@@ -10,6 +11,11 @@ import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
 const FPS = 24;
 const PARTIES = { sortie: [0, 26], boucle: [26, 44], retour: [44, 76] };   // frames Blender
 const FONDU = 0.18;                                                         // secondes
+// aller-retour tant que le bouton est actif
+const CYCLE = {
+  periode: 7, // s entre deux sorties du souflet
+  tenue: 2, // s où le souflet reste sorti (party horn) avant de rentrer
+};
 
 export const REGLAGES_NEZ = {
   couleurEmbout: "#1fd65c", // embout du souflet : vert de fête
@@ -50,6 +56,9 @@ export function creerNez(gltf) {
 
   let etat = "repos";          // repos | sortie | boucle | retour
   let courante = null, temps = 0;
+  let actif = false;           // bouton enfoncé : les aller-retour continuent
+  let depuisSortie = 0;        // s depuis la dernière sortie (pour la période)
+  let tenue = 0;               // s passées souflet sorti
 
   function jouer(nom) {
     const suivante = actions[nom];
@@ -59,31 +68,56 @@ export function creerNez(gltf) {
     etat = nom;
   }
 
+  // sons : surSon("souffle") à la sortie, ("boucle") quand le souflet reste sorti
+  // (party horn, 2 s), ("retour") quand tout rentre
+  const api = {};
+  function sortir() {
+    jouer("sortie");
+    depuisSortie = 0;
+    api.surSon?.("souffle");
+  }
+  function rentrer() {
+    jouer("retour");
+    api.surSon?.("retour");
+  }
   mixer.addEventListener("finished", (e) => {
-    if (e.action === actions.sortie && etat === "sortie") jouer("boucle");
+    if (e.action === actions.sortie && etat === "sortie") {
+      jouer("boucle");
+      tenue = 0;
+      api.surSon?.("boucle");
+    }
     else if (e.action === actions.retour && etat === "retour") etat = "repos";
   });
 
-  return {
-    /** sortie puis boucle ; renvoie true si l'animation (re)part de la sortie */
+  return Object.assign(api, {
+    /** (évènement) => {} : branché par Scene3D sur sons.js */
+    surSon: null,
+    /** lance les aller-retour (la première sortie tout de suite) */
     activer() {
-      if (etat === "sortie" || etat === "boucle") return false;
-      jouer("sortie");
+      if (actif) return false;
+      actif = true;
+      depuisSortie = CYCLE.periode; // s'il est en train de rentrer : il ressort dès qu'il est rentré
+      if (etat !== "repos") return false;
+      sortir();
       return true;
     },
     desactiver() {
-      if (etat === "repos" || etat === "retour") return;
-      jouer("retour");
+      if (!actif) return;
+      actif = false;
+      if (etat === "sortie" || etat === "boucle") rentrer();
     },
     get etat() { return etat; },
     update(dt) {                                // à appeler à chaque image
       temps += dt;
+      depuisSortie += dt;
       mixer.update(dt);
+      if (etat === "boucle" && (tenue += dt) >= CYCLE.tenue) rentrer();
+      if (actif && etat === "repos" && depuisSortie >= CYCLE.periode) sortir();
       if (etat === "repos" && nez) {            // respiration au repos
         nez.morphTargetInfluences[iNarines] = 0.15 * (0.5 - 0.5 * Math.cos(temps * 2 * Math.PI / 3.2));
       }
     },
-  };
+  });
 }
 
 /**

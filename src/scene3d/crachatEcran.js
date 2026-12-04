@@ -14,7 +14,13 @@ export const REGLAGES_GLAIRE = {
   flou: 1, // flou de mise au point (la netteté reste sur la plateforme) : 0 = net
   opaciteFine: 0.3, // opacité des parties fines (0 = transparentes, 1 = opaques)
   couleur: "#d9d1a6", // glaire sur l'écran : même teinte que le crachat en vol, tel qu'on le voit
-  couleurVol: "#d6e23c", // matière du crachat en vol (une fois éclairée, il apparaît comme « couleur »)
+  couleurVol: "#d6e23c", // salive du petit crachat au sol (bouche.js)
+  // la boule en vol : même teinte qu'à l'écran une fois éclairée par la scène
+  // (la lueur la rend moins dépendante des lumières ; translucide, on voit un peu à travers)
+  couleurBoule: "#e8f2aa",
+  lueurBoule: "#e6eaa8",
+  forceLueurBoule: 0.55,
+  opaciteBoule: 0.8,
   dureeVol: 0.38, // s
   dureeImpact: 0.32, // s : l'étalement
   tenue: 0.5, // s : la glaire reste collée un instant, puis coule toute seule
@@ -316,12 +322,12 @@ const FRAGMENT = /* glsl */ `
 export function creerCrachatEcran(scene, camera, rendu) {
   const R = REGLAGES_GLAIRE;
   const couleur = new THREE.Color(R.couleur);
-  const couleurVol = new THREE.Color(R.couleurVol);
 
   // ---- vol : une grosse goutte + quelques gouttelettes derrière ----
   const matVol = new THREE.MeshPhysicalMaterial({
-    color: couleurVol, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05,
-    transparent: true, opacity: 0.93,
+    color: R.couleurBoule, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05,
+    emissive: R.lueurBoule, emissiveIntensity: R.forceLueurBoule,
+    transparent: true, opacity: R.opaciteBoule,
   });
   graine = 777; // formes fixes
   const vol = new THREE.Group();

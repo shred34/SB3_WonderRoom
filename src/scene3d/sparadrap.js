@@ -154,7 +154,9 @@ export function creerSparadrap(
   chewingGum?.removeFromParent();
   const gum = creerChewingGum(objet, peau);
 
-  return {
+  const api = {
+    /** sons : (évènement) => {} avec "decolle" et "recolle" */
+    surSon: null,
     objet,
     chewingGum: gum?.mesh ?? null,
     /**
@@ -184,17 +186,20 @@ export function creerSparadrap(
       if (etat === "ouverture" || etat === "vol") return;
       jouer(ouverture, etat === "ferme" ? 0 : fondu);
       etat = "ouverture";
+      api.surSon?.("decolle");
     },
     desactiver() {
       if (etat === "fermeture" || etat === "ferme") return;
       jouer(fermeture, fondu, DEBUT_FERMETURE);
       etat = "fermeture";
+      api.surSon?.("recolle");
     },
     update(dt) {
       mixer.update(dt);
       gum?.update(dt);
     },
   };
+  return api;
 }
 
 /**
@@ -707,5 +712,40 @@ function textureStries() {
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/**
+ * Les cœurs du motif (verts dans la texture) passent en noir. Seuls les pixels verts
+ * changent (le rose et les petits points blancs restent) ; le contour plus foncé des
+ * cœurs reste un peu plus noir que l'intérieur.
+ */
+const texturesNoircies = new WeakMap();
+function coeursEnNoir(texture) {
+  if (texturesNoircies.has(texture)) return texturesNoircies.get(texture);
+  const img = texture.image;
+  if (!img?.width) return texture;
+  const c = document.createElement("canvas");
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0);
+  const donnees = g.getImageData(0, 0, c.width, c.height);
+  const d = donnees.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], v = d[i + 1], b = d[i + 2];
+    // part de vert : 0 sur le rose / le blanc, 1 dans les cœurs (bords anti-crénelés entre les deux)
+    const vert = Math.min(1, Math.max(0, (v - Math.max(r, b) - 8) / 50));
+    if (vert <= 0) continue;
+    const noir = 14 + 0.12 * v; // le contour vert foncé donne un noir plus profond
+    d[i] = r + (noir - r) * vert;
+    d[i + 1] = v + (noir - v) * vert;
+    d[i + 2] = b + (noir - b) * vert;
+  }
+  g.putImageData(donnees, 0, 0);
+  const t = texture.clone();
+  t.image = c;
+  t.needsUpdate = true;
+  texturesNoircies.set(texture, t);
   return t;
 }

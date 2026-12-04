@@ -7,7 +7,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { creerChaussure } from "./chaussure.js";
 import { creerCrasseChaussure } from "./crasse.js";
 import { creerBoutons, nomBoutonDepuisModele } from "./boutons.js";
-import { creerNez } from "./nez.js";
+import { creerNez, ajouterPointsNoirs } from "./nez.js";
+import { creerSons } from "./sons.js";
 import { creerBarbie } from "./barbie.js";
 import { creerBouche, REGLAGES_BOUCHE } from "./bouche.js";
 import { DEPLACEMENTS } from "./deplacements.js";
@@ -211,6 +212,7 @@ export default class Scene3D {
     this.rendu.setAnimationLoop(null);
     this.observateur.disconnect();
     this.boutons?.dispose();
+    this.sons?.dispose();
     this.liberer(this.scene);
     this.environnement.dispose();
     this.rendu.dispose();
@@ -346,6 +348,7 @@ export default class Scene3D {
     this.preparerNez(nez, plateforme);
     this.preparerOeil(oeil, plateforme);
     this.animations.nez = creerNez(nez);
+    ajouterPointsNoirs(nez, this.camera); // points noirs sur le bout du nez
     // la bouche : posée sur la peau, trou découpé dans la plateforme (avant la Barbie)
     const db = this.versSol(DEPLACEMENTS.bouche);
     const [bx, by] = REGLAGES_BOUCHE.positionBlender;
@@ -431,7 +434,13 @@ export default class Scene3D {
       boutons,
       this.camera,
       this.rendu.domElement,
-      (nom, position) => this.onBoutonClique?.(nom, position),
+      (nom, position) => {
+        // clic sur un pimple : petit son d'appui / de relâchement
+        // position : true = enfoncé, false = relâché (le 2e clic)
+        const relache = position === false || position === "up";
+        this.sons?.jouer(relache ? "bouton_relache" : "bouton_appuye");
+        this.onBoutonClique?.(nom, position);
+      },
     );
 
     this.polirMateriaux();
@@ -443,6 +452,8 @@ export default class Scene3D {
     this.crachatEcran = creerCrachatEcran(this.scene, this.camera, this.rendu);
     const animBouche = this.animations.bouche;
     animBouche.surCrachat = (origine) => this.crachatEcran.lancer(origine);
+    // la glaire coule toute seule de l'écran : le petit crachat disparaît en même temps
+    this.crachatEcran.surGlisse = () => animBouche.effacerResidu();
     const desactiverBouche = animBouche.desactiver;
     animBouche.desactiver = () => {
       desactiverBouche();
@@ -464,6 +475,25 @@ export default class Scene3D {
     this.poils.finaliserMateriaux();
     // le sang de la Barbie : reflets nets mais sans vernis (sinon il devient rose laiteux)
     this.animations.barbie.finaliserMateriaux();
+    // fourchette un peu argentée : métal qui reflète la pièce (seulement elle)
+    const fourchette = this.animations.barbie.objet.getObjectByName("Fork");
+    if (fourchette) {
+      Object.assign(fourchette.material, {
+        metalness: 1,
+        roughness: 0.2,
+        envMap: this.environnement.texture,
+        envMapIntensity: 1,
+      });
+      fourchette.material.color.set(0xd4d8de);
+      fourchette.material.needsUpdate = true;
+      // la mouche ne traverse pas la fourchette (plantée dans la peau)
+      this.animations.chaussure.obstacles.push(fourchette);
+    }
+    // le souflet ne projette pas d'ombre réelle : le contre-jour, rasant, l'étirait
+    // jusque sur la planche en bas à droite (enroulement à l'envers)
+    nez.scene.traverse((o) => {
+      if (o.isMesh && o.name.startsWith("souflet")) o.castShadow = false;
+    });
     // crasse sous la chaussure (après le polissage : mate, et ne projette pas d'ombre)
     const crasse = creerCrasseChaussure(chaussure, peau, this.camera);
     if (crasse) this.scene.add(crasse);
@@ -519,8 +549,73 @@ export default class Scene3D {
       if (new URLSearchParams(location.search).has("analyse"))
         import("./analyse.js").then((m) => m.afficherAnalyse(this));
     }
+    this.relierSons();
     for (const [nom, actif] of Object.entries(this.voulu))
       if (actif) this.setAnimation(nom, true);
+  }
+
+  /**
+   * Sons : chaque animation signale ses moments (surSon) et on choisit ici quel
+   * son jouer. Volumes et fichiers : SONS dans sons.js.
+   */
+  relierSons() {
+    const sons = (this.sons = creerSons());
+    const a = this.animations;
+    const reactions = {
+      // Barbie : envoie directement le nom du son (articulations, fourchette) ;
+      // quand la fourchette se plante, la bouche crie (même bouton rouge pas enfoncé)
+      barbie: (nom) => {
+        sons.jouer(nom);
+        if (nom === "fourchette_plantee") {
+          a.oeil?.sursaut(); // l'œil s'ouvre d'un coup, pile au moment de la fourchette (s'il est fermé)
+          a.bouche?.crier(); // le cri suit un peu après
+        }
+      },
+      nez: {
+        souffle: () => sons.jouer("nez_souffle"),
+        boucle: () => sons.boucle("party_horn"), // en continu tant que c'est sorti
+        retour: () => {
+          sons.arreter("party_horn");
+          sons.jouer("retrait_partyhorn");
+          sons.jouer("sniff_revient");
+        },
+      },
+      bouche: {
+        raclement: () => sons.jouer("raclement"),
+        crachat: () => sons.jouer("crachat"),
+        toux: () => sons.jouer(Math.random() < 0.5 ? "toux1" : "toux2"),
+        cri: () => sons.jouer("cri"),
+        couperToux: () => {
+          // la toux qui vient de partir est remplacée par le cri
+          sons.couper("toux1");
+          sons.couper("toux2");
+        },
+      },
+      oeil: {
+        laser: () => sons.boucle("laser"),
+        laserFin: () => sons.arreter("laser"),
+      },
+      sparadrap: {
+        decolle: () => sons.jouer("sparadrap_decolle"),
+        recolle: () => sons.jouer("sparadrap_recolle"),
+      },
+      chaussure: {
+        leve: () => sons.jouer("pied_leve"),
+        // la descente du talon ne joue rien : foot_down part à l'écrasement, 2 ms
+        // avant le bruit de la mouche écrasée
+        volDebut: () => sons.boucle("mouche_vol"),
+        volFin: () => sons.arreter("mouche_vol"),
+        ecrasee: () => {
+          sons.jouer("pied_baisse");
+          sons.jouer("mouche_ecrasee", undefined, 0.002);
+        },
+      },
+    };
+    for (const [nom, reaction] of Object.entries(reactions)) {
+      if (!a[nom]) continue;
+      a[nom].surSon =
+        typeof reaction === "function" ? reaction : (ev) => reaction[ev]?.();
+    }
   }
 
   /**
@@ -797,6 +892,8 @@ export default class Scene3D {
       }
       o.material.dispose();
       o.material = matiere;
+      // le grand contour de l'œil se fond dans la peau (paupière, cils, pupille intacts)
+      fondreContourOeil(o, peau);
     });
     if (!matiere) console.warn("Œil : matière OEIL_peau introuvable");
   }
@@ -902,4 +999,102 @@ function textureGrain(largeur, longueur, anisotropie = 1) {
   t.repeat.set(largeur / taille, longueur / taille); // provisoire, avant chargement
   t.anisotropy = anisotropie; // vue rasante : évite que le grain se brouille au fond
   return t;
+}
+
+// Raccord du grand contour de l'œil avec la peau de la plateforme.
+const CONTOUR_OEIL = {
+  largeur: 0.04, // bande fondue depuis le bord extérieur (unités scène)
+  // les sommets qui bougent plus que ça au clignement (paupière, cils) ne sont jamais touchés
+  mouvementMax: 0.05,
+};
+
+/**
+ * Fond le bord extérieur de la peau de l'œil dans la plateforme :
+ *  - la texture de l'œil est recalée sur celle de la peau (décalage constant, l'œil a
+ *    été déplacé sans que ses UV suivent) ;
+ *  - sur une bande étroite depuis le bord, les sommets prennent peu à peu la hauteur,
+ *    l'orientation (normale) et la couleur neutre (blanc) de la peau en dessous.
+ * Seul le bord extérieur (sommets immobiles au clignement) sert de référence ; la
+ * paupière, les cils et la pupille ne changent pas.
+ */
+function fondreContourOeil(oeil, peau) {
+  const R = CONTOUR_OEIL;
+  oeil.updateWorldMatrix(true, false);
+  peau.updateWorldMatrix(true, false);
+  const g = oeil.geometry;
+  const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, C = g.attributes.color;
+  const morphs = g.morphAttributes.position ?? [];
+  if (!g.index || !U) return;
+  const mouvement = (i) => {
+    let m = 0;
+    for (const a of morphs) m = Math.max(m, Math.hypot(a.getX(i), a.getY(i), a.getZ(i)));
+    return m;
+  };
+  // bord = arêtes d'un seul triangle ; bord extérieur = celles qui ne bougent pas
+  const I = g.index.array, aretes = new Map();
+  for (let t = 0; t < I.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = I[t + k], b = I[t + ((k + 1) % 3)];
+      const cle = a < b ? a * 1e6 + b : b * 1e6 + a;
+      aretes.set(cle, (aretes.get(cle) || 0) + 1);
+    }
+  const bord = new Set();
+  for (const [cle, n] of aretes)
+    if (n === 1) bord.add(Math.floor(cle / 1e6)).add(cle % 1e6);
+  const exterieur = [...bord].filter((i) => mouvement(i) < 1e-4);
+  if (!exterieur.length) return;
+
+  // la peau juste en dessous d'un point (monde) : position, normale lissée, UV
+  const rayon = new THREE.Raycaster(), bas = new THREE.Vector3(0, -1, 0);
+  const pg = peau.geometry, normalePeau = new THREE.Matrix3().getNormalMatrix(peau.matrixWorld);
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), Cc = new THREE.Vector3(), bc = new THREE.Vector3();
+  const sous = (p) => {
+    rayon.set(p.clone().setY(p.y + 0.5), bas);
+    const h = rayon.intersectObject(peau, false)[0];
+    if (!h) return null;
+    const f = h.face, ids = [f.a, f.b, f.c];
+    A.fromBufferAttribute(pg.attributes.position, f.a).applyMatrix4(peau.matrixWorld);
+    B.fromBufferAttribute(pg.attributes.position, f.b).applyMatrix4(peau.matrixWorld);
+    Cc.fromBufferAttribute(pg.attributes.position, f.c).applyMatrix4(peau.matrixWorld);
+    THREE.Triangle.getBarycoord(h.point, A, B, Cc, bc);
+    const n = new THREE.Vector3();
+    ids.forEach((j, k) => n.addScaledVector(new THREE.Vector3().fromBufferAttribute(pg.attributes.normal, j), bc.getComponent(k)));
+    return { point: h.point, normale: n.applyMatrix3(normalePeau).normalize(), uv: h.uv };
+  };
+  const monde = (i) => new THREE.Vector3().fromBufferAttribute(P, i).applyMatrix4(oeil.matrixWorld);
+
+  // 1. texture recalée (même décalage partout)
+  let du = 0, dv = 0, n = 0;
+  for (const i of exterieur) {
+    const h = sous(monde(i));
+    if (!h?.uv) continue;
+    du += h.uv.x - U.getX(i);
+    dv += h.uv.y - U.getY(i);
+    n++;
+  }
+  if (n) for (let i = 0; i < U.count; i++) U.setXY(i, U.getX(i) + du / n, U.getY(i) + dv / n);
+
+  // 2. bande près du bord extérieur : hauteur, normale, couleur de la peau
+  const bordMonde = exterieur.map(monde);
+  const inverse = oeil.matrixWorld.clone().invert();
+  const normaleLocale = new THREE.Matrix3().getNormalMatrix(inverse);
+  const n0 = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    if (mouvement(i) > R.mouvementMax) continue;
+    const p = monde(i);
+    let d = Infinity;
+    for (const q of bordMonde) d = Math.min(d, p.distanceTo(q));
+    if (d >= R.largeur) continue;
+    const t = d / R.largeur;
+    const w = 1 - t * t * (3 - 2 * t); // 1 au bord, 0 à la fin de la bande
+    const h = sous(p);
+    if (!h) continue;
+    n0.fromBufferAttribute(N, i).lerp(h.normale.clone().applyMatrix3(normaleLocale).normalize(), w).normalize();
+    N.setXYZ(i, n0.x, n0.y, n0.z);
+    if (C) C.setXYZ(i, C.getX(i) + (1 - C.getX(i)) * w, C.getY(i) + (1 - C.getY(i)) * w, C.getZ(i) + (1 - C.getZ(i)) * w);
+    p.y += (h.point.y - p.y) * w;
+    p.applyMatrix4(inverse);
+    P.setXYZ(i, p.x, p.y, p.z);
+  }
+  for (const a of [P, N, U, C]) if (a) a.needsUpdate = true;
 }

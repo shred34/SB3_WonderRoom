@@ -43,6 +43,16 @@ export const SEGMENTS = {
   debutRetour: 337 / 24,
   finRetour: 396 / 24,
 };
+// Sons (images Blender) : un petit bruit d'articulation à chaque fois qu'un membre
+// (tête, épaule, hanche) se met à bouger — relevé sur le clip — et la fourchette
+// qui se plante à l'impact.
+//   articulations : mouvements courts -> barbie_mouvement2 / 3 (en alternance)
+//   longues       : mouvements de plus d'une demi-seconde -> barbie_mouvement1long
+export const SONS_BARBIE = {
+  articulations: [16, 37, 60, 84, 136, 215, 289, 302, 308, 342, 350, 371],
+  longues: [71, 109, 147, 174, 229, 356],
+  fourchette: 280,
+};
 const FONDU_ENCHAINE = 0.35; // s, quand on change de sens en plein mouvement
 const FONDU_REPOS = 0.6; // s, retour direct à la pose de repos (désactivé avant l'impact)
 
@@ -158,11 +168,30 @@ export function creerBarbie(gltf, plateformes = []) {
       copie.matrix.multiplyMatrices(versObjet, m.matrixWorld);
       copie.material.transparent = true;
       copie.material.depthWrite = false;
-      copie.renderOrder = 2;
+      copie.renderOrder = 3;
       copie.castShadow = false;
       copie.receiveShadow = true;
+      // fondu homogène : le sang est fait de plusieurs couches superposées ; en
+      // transparence on les verrait l'une à travers l'autre. Un « masque » invisible
+      // écrit d'abord la profondeur de toutes les couches, puis seule la surface du
+      // dessus est dessinée (même profondeur = test « plus proche ou égal » réussi).
+      const masque = new THREE.Mesh(
+        m.geometry,
+        // transparent : dessiné après la peau (opaque), juste avant le sang
+        new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, depthWrite: true }),
+      );
+      masque.name = m.name + "_masque";
+      if (m.morphTargetInfluences) {
+        masque.updateMorphTargets();
+        masque.morphTargetInfluences = m.morphTargetInfluences.slice();
+      }
+      masque.matrixAutoUpdate = false;
+      masque.matrix.copy(copie.matrix);
+      masque.renderOrder = 2;
+      masque.castShadow = masque.receiveShadow = false;
+      objet.add(masque);
       objet.add(copie);
-      fondus.push({ mesh: copie, t: 0 });
+      fondus.push({ mesh: copie, masque, t: 0 });
     }
     if (rougeur && rougeur.scale.x > 0.95 && !fonduRougeur) {
       const origine = rougeur.material;
@@ -248,7 +277,31 @@ export function creerBarbie(gltf, plateformes = []) {
     }
   }
 
-  return {
+  // ------------------------------------------------------------ sons
+  // surSon(nom) : "articulation" (nom du son : barbie_mouvement1/2/3) ou "fourchette"
+  let tempsSon = null; // instant du clip à l'image précédente (null = pas d'action en lecture)
+  let actionSon = null;
+  let dernierCourt = 3;
+  function emettreSons() {
+    const a = actif(retour) && !retour.paused ? retour : actif(aller) && !aller.paused ? aller : null;
+    if (!a) { tempsSon = null; actionSon = null; return; }
+    const t = a.time * 24, avant = a === actionSon ? tempsSon : null;
+    actionSon = a; tempsSon = t;
+    if (avant === null || t <= avant) return;
+    const passe = (f) => avant < f && f <= t;
+    for (const f of SONS_BARBIE.longues)
+      if (passe(f)) api.surSon?.("barbie_mouvement1long");
+    for (const f of SONS_BARBIE.articulations) {
+      if (!passe(f)) continue;
+      dernierCourt = dernierCourt === 2 ? 3 : 2; // 2 et 3 en alternance
+      api.surSon?.(`barbie_mouvement${dernierCourt}`);
+    }
+    if (a === aller && passe(SONS_BARBIE.fourchette)) api.surSon?.("fourchette_plantee");
+  }
+
+  const api = {
+    /** (nom du son) => {} : branché par Scene3D sur sons.js */
+    surSon: null,
     objet,
     finaliserMateriaux,
     activer,
@@ -261,6 +314,7 @@ export function creerBarbie(gltf, plateformes = []) {
     duree: clip.duration,
     update(dt) {
       mixer.update(dt);
+      emettreSons();
       // l'aller s'arrête à sa dernière image (le clip continue avec le retour)
       if (aller.enabled && !aller.paused && aller.time >= SEGMENTS.finAller) {
         aller.time = SEGMENTS.finAller;
@@ -273,8 +327,9 @@ export function creerBarbie(gltf, plateformes = []) {
       }
       for (let i = fondus.length - 1; i >= 0; i--) {
         if (fondus[i].t < 1) continue;
-        objet.remove(fondus[i].mesh);
+        objet.remove(fondus[i].mesh, fondus[i].masque);
         fondus[i].mesh.material.dispose();
+        fondus[i].masque.material.dispose();
         fondus.splice(i, 1);
       }
       if (fonduRougeur) {
@@ -291,4 +346,5 @@ export function creerBarbie(gltf, plateformes = []) {
       }
     },
   };
+  return api;
 }

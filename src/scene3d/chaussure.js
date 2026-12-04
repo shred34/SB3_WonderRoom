@@ -38,6 +38,10 @@ export const REGLAGES_MOUCHE = {
   profondeurBoucle: 0.3, // amplitude avant-arrière
   montee: 0.18, // amplitude haut-bas
   dureeBoucle: 6, // secondes pour un huit complet
+  // la mouche contourne les objets de api.obstacles (ex. la fourchette plantée) :
+  // elle passe par-dessus, au moins à cette distance (unités scène)
+  ecartObstacle: 0.15,
+  approcheObstacle: 0.35, // distance sur laquelle elle commence à monter avant l'obstacle
   dureeArrivee: 1.6, // temps pour passer de sous le talon au vol devant la basket
   // pattes (animées dans le shader) : au sol elles grouillent, en vol elles pédalent
   pattesSol: [0.3, 5], // amplitude (radians), vitesse : mouvement lent et doux
@@ -117,6 +121,7 @@ export function creerChaussure(gltf, { mouche = null, peau = null, camera = null
       transition.paused = false;
     } else return;
     etat = "monte";
+    api.surSon?.("leve");
   }
 
   function descendre() {
@@ -131,13 +136,22 @@ export function creerChaussure(gltf, { mouche = null, peau = null, camera = null
       transition.paused = false;
     } else return;
     etat = "descend";
+    api.surSon?.("baisse");
   }
 
   // ---- mouche + plaie + jus sous le talon
-  const m = mouche && gum ? creerMouche(mouche, racine, semelle, ancre, peau, camera) : null;
+  // maillages que la mouche contourne en vol (remplis par la scène, ex. la fourchette)
+  const obstacles = [];
+  const m = mouche && gum ? creerMouche(mouche, racine, semelle, ancre, peau, camera, obstacles) : null;
+  if (m) m.surEcrasement = () => api.surSon?.("ecrasee");
+  let moucheEnVol = false;
 
-  return {
+  const api = {
+    /** sons : (évènement) => {} avec "leve", "baisse" (le talon), "volDebut" / "volFin"
+     *  (la mouche vole), "ecrasee" (le talon l'écrase) */
+    surSon: null,
     chewingGum: gum,
+    obstacles,
     objetMouche: m?.objet ?? null,
     activer() {
       voulu = true;
@@ -166,11 +180,15 @@ export function creerChaussure(gltf, { mouche = null, peau = null, camera = null
       }
       mixer.update(dt);
       m?.update(dt);
+      const enVol = Boolean(m?.enVol);
+      if (enVol !== moucheEnVol) api.surSon?.(enVol ? "volDebut" : "volFin");
+      moucheEnVol = enVol;
     },
     get etat() {
       return etat;
     },
   };
+  return api;
 }
 
 /** Copie du clip sans les pistes dont l'objet n'existe pas (plus) sous `racine`. */
@@ -192,7 +210,7 @@ const lisser = (a, b, x) => {
  * Sort la mouche de sparadrap.glb et la pose sous le talon : groupe orienté pour
  * que l'axe +X de la mouche pointe vers l'arrière du talon (là où elle s'échappe).
  */
-function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) {
+function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera, obstacles = []) {
   const R = REGLAGES_MOUCHE;
   const sceneMouche = gltfMouche.scene;
   const noeudMouche = sceneMouche.getObjectByName("Mouche");
@@ -489,6 +507,28 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
   const vitesse = new THREE.Vector3(), qVoulue = new THREE.Quaternion(), mDes = new THREE.Matrix4();
   const qDecalage = new THREE.Quaternion();
   let precPret = false;
+  // passe par-dessus les obstacles : près d'un de leurs sommets (positions animées),
+  // le point est monté pour rester à ecartObstacle ; la montée commence en douceur
+  // un peu avant (approcheObstacle), sans saut
+  const sommet = new THREE.Vector3();
+  function eviterObstacles(p) {
+    const r = R.ecartObstacle, rLoin = r + R.approcheObstacle;
+    let monte = 0;
+    for (const o of obstacles) {
+      if (!o.visible) continue;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i += 4) {
+        o.getVertexPosition(i, sommet).applyMatrix4(o.matrixWorld);
+        const h = Math.hypot(sommet.x - p.x, sommet.z - p.z);
+        if (h >= rLoin) continue;
+        const besoin = sommet.y + Math.sqrt(Math.max(0, r * r - h * h)) - p.y;
+        if (besoin <= 0) continue;
+        const poids = 1 - lisser(r, rLoin, h); // 1 tout près, 0 au bord de l'approche
+        monte = Math.max(monte, besoin * poids);
+      }
+    }
+    p.y += monte;
+  }
   function piloterVol(dt) {
     if (!noeudVol) return;
     if (etat === "vol") {
@@ -504,6 +544,7 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
     const arrivee = lisser(0, R.dureeArrivee, tempsVol);
     trajet(tempsVol, posMonde);
     posMonde.lerpVectors(pointEnvol, posMonde, arrivee);
+    eviterObstacles(posMonde);
     posLocale.copy(posMonde);
     decalage.worldToLocal(posLocale);
     // orientation : nez dans le sens du vol, penchée dans les virages
@@ -706,9 +747,18 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
     }
   });
 
-  return {
+  let ecrasee = false; // l'écrasement de cette fermeture a déjà été signalé
+  const apiMouche = {
     objet,
     instantEcrasement,
+    /** appelé quand le talon écrase la mouche */
+    surEcrasement: null,
+    /** la mouche est en l'air (mêmes instants que les pattes qui pédalent) */
+    get enVol() {
+      if (etat === "ouverture") return ouverture.time >= 1.05;
+      if (etat === "fermeture") return fermeture.time < R.dureeAtterrissage - 0.05;
+      return etat === "vol";
+    },
     activer() {
       if (etat === "ouverture" || etat === "vol") return;
       jouer(ouverture, etat === "ferme" ? 0 : 0.3);
@@ -724,6 +774,7 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
       if (etat === "fermeture" || etat === "ferme") return;
       jouer(fermeture, 0.3);
       etat = "fermeture";
+      ecrasee = false;
       jusAttente = -1;
       jusOpacite = jusCible = 1;
       appliquerJus();
@@ -771,6 +822,10 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
       piloterPattes(dt);
       piloterFlaques(dt);
       if (etat === "fermeture" && fermeture.time > instantEcrasement + 0.15) noeudMouche.visible = false;
+      if (etat === "fermeture" && !ecrasee && fermeture.time >= instantEcrasement) {
+        ecrasee = true;
+        apiMouche.surEcrasement?.();
+      }
       if (jusAttente >= 0) {
         jusAttente -= dt;
         if (jusAttente < 0) {
@@ -786,6 +841,7 @@ function creerMouche(gltfMouche, racineChaussure, semelle, ancre, peau, camera) 
       }
     },
   };
+  return apiMouche;
 }
 
 /**

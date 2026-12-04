@@ -8,6 +8,22 @@ import * as THREE from "three";
 
 const DUREE_REGARD = 1.6;
 const OUVERTURE_CHOC = 1.14;    // > 1 : plus ouvert que la normale quand le laser touche l'œil       // l'œil regarde autour avant le laser (s)
+// coucou : au repos, l'œil s'ouvre tout seul de temps en temps, regarde, et se referme
+const COUCOU = {
+  intervalle: [15, 25], // s entre deux coucous (au hasard)
+  duree: 1.5, // s ouvert (regard compris)
+  vitesse: 12, // vitesse d'ouverture (plus haut = plus rapide ; l'ouverture normale : 5)
+  ecartRegards: [0.25, 0.5], // s entre deux mouvements de pupille
+};
+// sursaut : quand la fourchette de la Barbie se plante, l'œil fermé s'ouvre d'un coup
+// en convulsion (écarquillé, il tremble comme sous le laser), pupille vers le haut,
+// et se referme (s'il est déjà ouvert, rien ne change)
+export const SURSAUT = {
+  duree: 0.9, // s ouvert
+  vitesse: 22, // ouverture très rapide
+  convulsion: true,
+  haut: [-0.45, 0], // regard pendant le sursaut (x négatif = pupille vers le haut, y = gauche / droite)
+};
 const RAYON_GLOBE = 0.2805;     // rayon du globe (creer_oeil.py)
 const ANGLE_REGARD = THREE.MathUtils.degToRad(35);   // au repos, regarde vers la caméra
 
@@ -49,7 +65,10 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
   const qRepos = globe.quaternion.clone();
   const dirIris = new THREE.Vector3(0, Math.cos(ANGLE_REGARD), Math.sin(ANGLE_REGARD));
 
-  let etat = "repos";             // repos | ouverture | regard | laser | fermeture
+  let etat = "repos";             // repos | coucou | ouverture | regard | laser | fermeture
+  const entre = ([a, b]) => a + Math.random() * (b - a);
+  let prochainCoucou = entre(COUCOU.intervalle);
+  let coucou = COUCOU; // réglages du coucou en cours (COUCOU ou SURSAUT)
   let t = 0, temps = 0;
   let ouverture = 0;              // 0 = fermé, 1 = ouvert
   let clignement = -1, prochainClin = 2.5;
@@ -101,7 +120,9 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
   const laser = creerLaser(scene, peau, pointOeil().clone(), obstacles, camera);
   let bruleAppliquee = 0;
 
-  return {
+  const api = {
+    /** sons : (évènement) => {} avec "laser" (le tir commence) et "laserFin" (il repart) */
+    surSon: null,
     laser,                               // (pour l'outil d'analyse du placement)
     /** compile les shaders du laser au chargement (sinon petit freeze au 1er tir) */
     prechauffer(rendu, camera) {
@@ -109,11 +130,24 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
       rendu.compile(scene, camera);
       laser.montrerPourCompiler(false);
     },
+    /** sursaut (la bouche crie) : seulement si l'œil est fermé ou en train de se fermer */
+    sursaut() {
+      if (etat !== "repos" && etat !== "fermeture") return; // déjà ouvert : rien à faire
+      etat = "coucou";
+      coucou = SURSAUT;
+      t = 0;
+      prochainRegard = 0.1;
+    },
     activer() {
+      // pendant un coucou, l'œil déjà ouvert le reste : l'animation enchaîne directement
+      if (etat === "coucou") { etat = ouverture > 0.9 ? "regard" : "ouverture"; t = 0; return; }
       if (etat === "repos" || etat === "fermeture") { etat = "ouverture"; t = 0; }
     },
     desactiver() {
-      if (etat !== "repos" && etat !== "fermeture") { etat = "fermeture"; t = 0; laser.arreter(); }
+      if (etat !== "repos" && etat !== "fermeture") {
+        if (etat === "laser") api.surSon?.("laserFin");
+        etat = "fermeture"; t = 0; laser.arreter();
+      }
     },
     get etat() { return etat; },
     update(dt) {
@@ -121,15 +155,22 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
 
       // --- enchaînement ---
       if (etat === "ouverture" && ouverture > 0.97) { etat = "regard"; t = 0; }
-      if (etat === "regard" && t > DUREE_REGARD) { etat = "laser"; t = 0; laser.demarrer(pointOeil()); }
-      if (etat === "fermeture" && ouverture < 0.02) etat = "repos";
+      if (etat === "regard" && t > DUREE_REGARD) {
+        etat = "laser"; t = 0; laser.demarrer(pointOeil());
+        api.surSon?.("laser");
+      }
+      if (etat === "fermeture" && ouverture < 0.02) { etat = "repos"; prochainCoucou = entre(COUCOU.intervalle); }
+      if (etat === "repos" && (prochainCoucou -= dt) <= 0) { etat = "coucou"; coucou = COUCOU; t = 0; prochainRegard = 0.15; }
+      if (etat === "coucou" && t > coucou.duree) etat = "fermeture";
 
       // --- ouverture des paupières (fluide) ---
-      const ouvert = etat === "ouverture" || etat === "regard" || etat === "laser";
+      const ouvert = etat === "ouverture" || etat === "regard" || etat === "laser" || etat === "coucou";
       let cibleOuv = ouvert ? 1 : 0;
       // sous le laser : l'œil s'écarquille d'un coup (la paupière du haut remonte), en tremblant
-      if (laser.surOeil) cibleOuv = OUVERTURE_CHOC + 0.03 * Math.sin(temps * 23);
-      const vitesse = laser.surOeil ? 14 : cibleOuv > ouverture ? 5 : 8;
+      // sursaut (cri) : pareil, en convulsion
+      const choc = etat === "coucou" && coucou.convulsion;
+      if (laser.surOeil || choc) cibleOuv = OUVERTURE_CHOC + 0.03 * Math.sin(temps * 23);
+      const vitesse = laser.surOeil ? 14 : etat === "coucou" ? coucou.vitesse : cibleOuv > ouverture ? 5 : 8;
       ouverture += (cibleOuv - ouverture) * (1 - Math.exp(-dt * vitesse));
 
       // --- clignements quand l'œil est ouvert ---
@@ -151,16 +192,26 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
         regardCible.set(
           -0.2 + Math.sin(temps * 37) * 0.06 + (Math.random() - 0.5) * 0.16,
           0.1 + Math.sin(temps * 29) * 0.07 + (Math.random() - 0.5) * 0.2);
+      } else if (choc) {               // sursaut : convulsions, pupille révulsée vers le haut
+        regardCible.set(
+          SURSAUT.haut[0] + Math.sin(temps * 37) * 0.05 + (Math.random() - 0.5) * 0.12,
+          SURSAUT.haut[1] + Math.sin(temps * 29) * 0.06 + (Math.random() - 0.5) * 0.16);
       } else if (etat === "regard" || etat === "laser") {
         prochainRegard -= dt;
         if (prochainRegard <= 0) {
           regardCible.set((Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.7);
           prochainRegard = 0.45 + Math.random() * 0.9;
         }
+      } else if (etat === "coucou") {  // coucou : la pupille bouge vite, deux ou trois fois
+        prochainRegard -= dt;
+        if (prochainRegard <= 0) {
+          regardCible.set((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.8);
+          prochainRegard = entre(COUCOU.ecartRegards);
+        }
       } else {
         regardCible.set(0, 0);
       }
-      regard.lerp(regardCible, 1 - Math.exp(-dt * (laser.surOeil ? 30 : 10)));
+      regard.lerp(regardCible, 1 - Math.exp(-dt * (laser.surOeil || choc ? 30 : 10)));
       euler.set(regard.x, regard.y, 0);
       globe.quaternion.copy(qRepos).multiply(qRegard.setFromEuler(euler));
 
@@ -175,6 +226,7 @@ export function creerOeil(gltf, { scene, peau, obstacles = [], camera }) {
       laser.update(dt, pointOeil());
     },
   };
+  return api;
 }
 
 // =============================================================================
